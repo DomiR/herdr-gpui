@@ -6,6 +6,7 @@ mod editors;
 mod kept;
 mod move_workspace;
 mod orchestrator_tabs;
+mod ownership;
 mod px0;
 mod tickets_id;
 

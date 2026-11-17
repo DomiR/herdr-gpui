@@ -19,12 +19,15 @@ fn home_with(agent: Option<&str>, summary: Option<&str>) -> Home {
         .into_iter()
         .collect();
     Home::project(Sources {
+        checkouts: &Default::default(),
+        recognized: &Default::default(),
         computer: "Studio",
         fingerprint: "FP",
         layout: &layout,
         load: None,
         summaries,
         pull_requests: &PullRequests::default(),
+        shortcuts_ms: 0,
         tags: Default::default(),
         version: "20261106.1",
         waiting: 0,

@@ -12,7 +12,6 @@ use crate::{
     ZoomWindow,
     actions::{RingBellPreview, ShowToastPreview},
     browser::Shown,
-    config::ClipboardToastPosition,
     fonts::StyledFont,
     terminal::*,
     terminal_painter::{self, Ground, ImageTarget, PlacedImages},
@@ -53,6 +52,7 @@ impl Render for SheprdWindow {
         self.surface_signal.read(cx);
         let sidebar = self
             .sidebar_column_width(f32::from(window.viewport_size().width))
+            .filter(|_| !self.hosted)
             .map(|width| {
                 (
                     crate::sidebar::cached_view(&self.sidebar_view, width),
@@ -63,7 +63,7 @@ impl Render for SheprdWindow {
         // leaves none behind.
         if let Some(marks) = crate::mark_layer::Marks::of(window, cx) {
             marks.begin_frame(cx.entity_id());
-            if sidebar.is_none() {
+            if sidebar.is_none() && !self.hosted {
                 marks.forget(self.sidebar_view.entity_id());
             }
         }
@@ -560,64 +560,18 @@ impl Render for SheprdWindow {
                         )
                         .size_full(),
                     );
-                cells
-                    .children(chats)
-                    .children(self.render_reconnecting(cx))
-                    .when_some(find_bar, |terminal, bar| terminal.child(bar))
-                    .when_some(terminal_note, |terminal, note| terminal.child(note))
-                    .when_some(copy_badge, |terminal, badge| terminal.child(badge))
-                    // Direct feedback for the user's own gesture, not a daemon notice:
-                    // it sits over the cells it copied and needs no dismissing.
-                    .when_some(self.flash_shown(), |terminal, (flash, shown)| {
-                        use ClipboardToastPosition::*;
-                        let position = self.config.clipboard_toast.position;
-                        // It comes in from the edge it sits by and goes back to it.
-                        let edge = px(12. - (1. - shown) * super::flash::SLIDE);
-                        terminal.child(
-                            div()
-                                .absolute()
-                                .opacity(shown)
-                                .map(|row| match position {
-                                    TopLeft | TopCenter | TopRight => row.top(edge),
-                                    BottomLeft | BottomCenter | BottomRight => row.bottom(edge),
-                                })
-                                .map(|row| match position {
-                                    TopLeft | BottomLeft => row.justify_start(),
-                                    TopCenter | BottomCenter => row.justify_center(),
-                                    TopRight | BottomRight => row.justify_end(),
-                                })
-                                // The flash spans the cells, so centering centers on
-                                // them and a corner is the corner of the grid.
-                                .left_0()
-                                .right_0()
-                                .px(px(12.))
-                                .flex()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .debug_selector(|| "flash".into())
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .px(px(12.))
-                                        .py(px(6.))
-                                        .rounded(px(crate::config::corners::CONTROL))
-                                        .border_1()
-                                        .border_color(rgb(flash.accent(&self.theme)))
-                                        .bg(rgb(self.theme.surface))
-                                        .text_color(rgb(self.theme.foreground))
-                                        .child(
-                                            div()
-                                                .size(px(6.))
-                                                .flex_none()
-                                                .rounded_full()
-                                                .bg(rgb(flash.accent(&self.theme))),
-                                        )
-                                        .child(div().truncate().child(flash.text.clone())),
-                                ),
-                        )
-                    })
+                // The sub-row remainder of the box falls above the first row,
+                // so the last row sits on the terminal's bottom edge.
+                bottom_rows(
+                    cell_height,
+                    cells
+                        .children(chats)
+                        .children(self.render_reconnecting(cx))
+                        .when_some(find_bar, |terminal, bar| terminal.child(bar))
+                        .when_some(terminal_note, |terminal, note| terminal.child(note))
+                        .when_some(copy_badge, |terminal, badge| terminal.child(badge))
+                        .children(self.render_flash()),
+                )
             });
         // A focus handle belongs to one element: the terminal when drawn,
         // otherwise the group in use.
@@ -727,10 +681,11 @@ impl Render for SheprdWindow {
         // Zen mode keeps toasts and menus: they carry errors and what the
         // user asked for, not chrome.
         let zen = self.zen_layout();
-        let root = div()
+        let mut root = div()
             .capture_key_down(cx.listener(Self::application_menu_shortcut))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .on_modifiers_changed(cx.listener(Self::double_shift_modifiers))
+            .on_modifiers_changed(cx.listener(Self::recent_pane_modifiers))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
             .child({
                 let entity = cx.weak_entity();
@@ -887,23 +842,23 @@ impl Render for SheprdWindow {
                             .relative()
                             .child(content)
                             .children(self.render_notices(cx))
-                            .children(self.zen_status_bar(cx)),
+                            .when(!self.hosted, |column| {
+                                column.children(self.zen_status_bar(cx))
+                            }),
                     ),
-            )
-            // After the body, whose rows reserve the marks it draws, and under
-            // everything that covers the body.
-            .child(AnyView::from(self.mark_layer.clone()))
-            // At the window's foot in every layout: under the traffic lights
-            // it would hide them, and one place is easier to find.
-            .when(!zen, |root| root.children(self.render_worktree_banner()))
-            .children(self.render_tab_ghost(cx))
-            .children(self.render_core_note(cx))
-            .children(self.render_toasts(window, cx))
-            .children(self.render_file_transfer(window, cx))
-            .children(self.render_menu_leaving(window, cx))
-            .when(self.menu.page.is_some(), |root| {
-                root.child(self.render_menu(window, cx))
-            });
+            );
+        // After the body, whose rows reserve the marks it draws, and under
+        // everything that covers the body.
+        if !self.hosted {
+            root.extend([AnyView::from(self.mark_layer.clone()).into_any_element()]);
+            // At the window's foot in every layout: under the traffic
+            // lights it would hide them, and one place is easier to find.
+            if !zen {
+                let banner = self.render_worktree_banner();
+                root.extend(banner.map(IntoElement::into_any_element));
+            }
+            self.append_overlays(&mut root, window, cx);
+        }
         crate::titlebar::frame(window, self.theme.active, root)
     }
 }

@@ -381,6 +381,8 @@ impl SheprdWindow {
                 | Command::GoToFile
                 | Command::WorktreeNotes
                 | Command::LastPane
+                | Command::RecentPane
+                | Command::RecentPaneReverse
                 | Command::Back
                 | Command::Forward
                 | Command::PreviousWorkspace
@@ -398,11 +400,13 @@ impl SheprdWindow {
                 | Command::ToggleSidebarPorts
                 | Command::ToggleMenuBar
                 | Command::ToggleModPanel
+                | Command::ToggleAllHosts
                 | Command::FocusNextRegion
                 | Command::FocusPreviousRegion
                 | Command::ToggleZenMode
                 | Command::DevicesOverview
                 | Command::NotificationHistory
+                | Command::ClearAllNotifications
                 | Command::NewCoreTerminal
                 | Command::MirrorCorePane
                 | Command::ConvertToChat

@@ -21,6 +21,7 @@ mod cjk_fonts;
 mod cloud;
 mod coder;
 mod container;
+pub(crate) mod corners;
 mod daemon;
 mod daytona;
 mod devices;
@@ -67,6 +68,7 @@ pub(crate) mod tab_layout;
 mod table;
 pub(crate) use sidebar_style::parse_hex;
 mod theme;
+mod undo_close;
 mod updates;
 pub(crate) mod watch;
 mod worktrees;
@@ -76,7 +78,7 @@ pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatLauncher, ChatLayoutMode};
+pub use chat::{ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
@@ -157,6 +159,7 @@ pub use tab_layout::TabLayoutMode;
 pub use theme::Theme;
 pub(crate) use theme::ThemeName;
 pub(crate) use theme::mix;
+pub use undo_close::UndoCloseTab;
 pub use updates::{UpdateChannel, UpdatesConfig};
 pub use zen::{Zen, ZenWidth};
 
@@ -164,14 +167,6 @@ const DEFAULT_CONFIG: &str = include_str!("../config-gpui.example.toml");
 const MANAGED_HEADER: &str = sheprd_client::settings_files::MANAGED_HEADER;
 /// Seeds the overrides file on first launch only.
 const LOCAL_CONFIG: &str = sheprd_client::settings_files::OVERRIDES_SEED;
-
-/// Shared logical-pixel radii for native-style chrome, independent of the
-/// terminal grid. Small badges/keycaps retain a tighter curve than controls.
-pub(crate) mod corners {
-    pub(crate) const PANEL: f32 = 12.;
-    pub(crate) const CONTROL: f32 = 8.;
-    pub(crate) const SMALL: f32 = 4.;
-}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -253,6 +248,8 @@ pub struct Config {
     /// The language the app shows: `system`, or a BCP 47 tag (docs/i18n.md).
     pub language: sheprd_i18n::Language,
     pub layout: Layout,
+    pub(crate) link_handlers: crate::link_handlers::Handlers,
+    pub(crate) link_plugins: Vec<crate::link_handlers::Plugin>,
     /// Configured families, sorted, that font resolution found no installed
     /// family for; `diagnostic` reports them.
     pub(crate) missing_fonts: Vec<String>,
@@ -336,6 +333,7 @@ pub struct Config {
     /// Where the Tickets section's board is served (`crate::tickets`).
     pub(crate) tickets: crate::tickets::Config,
     pub ui: FontConfig,
+    pub undo_close_tab: UndoCloseTab,
     /// Keys the file names that this build does not know, sorted. They are
     /// ignored, as Herdr ignores its own, so a config written by a newer
     /// build or with a typo still loads; `diagnostic` reports them.
@@ -471,6 +469,8 @@ impl Default for Config {
             keybindings: Keymap::default(),
             language: sheprd_i18n::Language::default(),
             layout: Layout::default(),
+            link_handlers: crate::link_handlers::Handlers::default(),
+            link_plugins: Vec::new(),
             missing_fonts: Vec::new(),
             missing_weight: None,
             mods: crate::mods::Config::default(),
@@ -516,6 +516,7 @@ impl Default for Config {
             theme: "Default".into(), // i18n: data
             tickets: crate::tickets::Config::default(),
             ui: font(ui, 12.0),
+            undo_close_tab: UndoCloseTab::default(),
             unknown_keys: Vec::new(),
             updates: UpdatesConfig::default(),
             usage: crate::usage::UsageConfig::default(),
@@ -567,6 +568,8 @@ struct Settings {
     keybindings: BTreeMap<String, Binding>,
     language: Option<sheprd_i18n::Language>,
     layout: Layout,
+    link_handlers: Vec<crate::link_handlers::Handler>,
+    link_plugins: Vec<crate::link_handlers::Plugin>,
     mods: crate::mods::Config,
     notifications: NotificationSettings,
     open_files_in: FileTarget,
@@ -604,6 +607,7 @@ struct Settings {
     theme: Option<String>,
     tickets: crate::tickets::Config,
     ui: FontSettings,
+    undo_close_tab: undo_close::UndoCloseTabSettings,
     updates: UpdatesConfig,
     usage: crate::usage::UsageConfig,
     worktrees: worktrees::WorktreeSettings,
@@ -941,6 +945,7 @@ impl Config {
         config.status_icons = status_icons;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
+        config.undo_close_tab = settings.undo_close_tab.try_into()?;
         config.worktrees = settings.worktrees.resolve()?;
         settings.backdrop.validate()?;
         config.backdrop = settings.backdrop;
@@ -951,6 +956,9 @@ impl Config {
         config.usage = settings.usage;
         config.option_as_alt = settings.option_as_alt;
         config.open_links_in = settings.open_links_in;
+        config.link_handlers = crate::link_handlers::Handlers::compile(settings.link_handlers)?;
+        crate::link_handlers::validate_plugins(&settings.link_plugins)?;
+        config.link_plugins = settings.link_plugins;
         config.code = settings.code;
         settings.px0.check()?;
         config.px0 = settings.px0;

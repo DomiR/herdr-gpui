@@ -33,12 +33,15 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
 
 fn project(summaries: HashMap<String, Summary>, pull_requests: &PullRequests) -> Home {
     Home::project(Sources {
+        checkouts: &Default::default(),
+        recognized: &Default::default(),
         computer: "Studio",
         fingerprint: "FP",
         layout: &layout(EndpointId::random()),
         load: None,
         summaries,
         pull_requests,
+        shortcuts_ms: 0,
         tags: Default::default(),
         version: "20261106.1",
         waiting: 0,

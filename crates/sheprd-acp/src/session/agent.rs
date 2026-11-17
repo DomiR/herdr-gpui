@@ -1,6 +1,8 @@
 //! What the agent sends: responses to the session's requests, session updates,
 //! and its own requests (permission questions).
 
+use std::fmt::Write as _;
+
 use acp::v1 as wire;
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -22,9 +24,22 @@ impl<R: FnMut(Update)> Session<R> {
                     self.response(id, pending, result);
                 }
             }
+            // A resumed session replays history the transcript already
+            // shows.
+            Inbound::Notification { .. } if self.thread.replaying() => {}
             Inbound::Notification { method, params } => {
                 if method == "session/update" {
                     self.session_update(params);
+                } else if method == project::opencode::METHOD
+                    && let Some(session) = &self.acp_session
+                {
+                    let changes = self.projector.opencode_child(
+                        &self.transcript,
+                        &session.0,
+                        params,
+                        now_ms(),
+                    );
+                    self.emit_all(changes);
                 }
             }
             Inbound::Request { id, method, params } => self.agent_request(id, &method, params),
@@ -82,6 +97,14 @@ impl<R: FnMut(Update)> Session<R> {
             }
         };
         let prompts = &response.agent_capabilities.prompt_capabilities;
+        self.projector.opencode_children =
+            response
+                .agent_capabilities
+                .meta
+                .as_ref()
+                .is_some_and(|meta| {
+                    meta.get(project::opencode::CAPABILITY) == Some(&Value::Bool(true))
+                });
         self.accepts = crate::files::Accepts {
             embedded: prompts.embedded_context,
             image: prompts.image,
@@ -105,6 +128,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             load => {
                 if load.is_some() {
+                    self.thread.resume_failed();
                     let notice = self.projector.notice(
                         NoticeLevel::Warning,
                         "This agent cannot continue a session; starting a new one.",
@@ -123,6 +147,27 @@ impl<R: FnMut(Update)> Session<R> {
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
         let mut value = match result {
             Ok(value) => value,
+            // An agent switched back to that cannot continue its earlier
+            // session starts a new one, and is handed the conversation.
+            Err(error) if loaded && self.thread.replaying() => {
+                self.thread.resume_failed();
+                let notice = self.projector.notice(
+                    NoticeLevel::Warning,
+                    format!(
+                        "{} could not continue its earlier session ({}); starting a new one.",
+                        self.config.agent, error.message
+                    ),
+                );
+                self.emit(notice);
+                self.acp_session = None;
+                let cwd = self.config.cwd.clone();
+                self.request(
+                    "session/new",
+                    &wire::NewSessionRequest::new(cwd),
+                    Pending::NewSession,
+                );
+                return;
+            }
             Err(error) => {
                 let message = if error.code == wire::Error::auth_required().code {
                     match &self.config.login_hint {
@@ -173,8 +218,40 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::Options { options });
         }
         self.projector.close();
+        self.hand_over(loaded);
         self.status(Status::Idle);
         self.next_queued();
+    }
+
+    /// The agent that took over opened its session: prepare what it is
+    /// handed with the next prompt, and say so.
+    fn hand_over(&mut self, loaded: bool) {
+        let Some(agent) = self.config.harness else {
+            return;
+        };
+        let Some((joining, handoff)) = self.thread.opened(agent, loaded, &self.transcript.entries)
+        else {
+            return;
+        };
+        let what = match joining {
+            super::thread::Joining::Fresh => "the conversation so far",
+            super::thread::Joining::Resume { .. } => "what happened since it last took part",
+        };
+        let mut text = format!(
+            "{} continues this conversation and gets {what} with your next prompt",
+            self.config.agent
+        );
+        if handoff.omitted > 0 {
+            let _ = write!(
+                text,
+                ": {} entries, {} more left out for length.",
+                handoff.kept, handoff.omitted
+            );
+        } else {
+            text.push('.');
+        }
+        let notice = self.projector.notice(NoticeLevel::Info, text);
+        self.emit(notice);
     }
 
     fn session_update(&mut self, params: Value) {
@@ -198,9 +275,21 @@ impl<R: FnMut(Update)> Session<R> {
         if self.acp_session.as_ref() != Some(&notification.session_id) {
             return;
         }
-        let changes = self
-            .projector
-            .update(&self.transcript, notification.update, now_ms());
+        let mut update = notification.update;
+        // A conversation the agent replays holds Sheprd's notes ahead of
+        // the person's words: they are hidden, as when they were sent, and
+        // say what the agent was already told.
+        if let wire::SessionUpdate::UserMessageChunk(chunk) = &mut update
+            && let wire::ContentBlock::Text(content) = &mut chunk.content
+            && let Some((note, rest)) = crate::context::split(&content.text)
+        {
+            self.context.heard(note);
+            if rest.is_empty() {
+                return;
+            }
+            content.text = rest.to_owned();
+        }
+        let changes = self.projector.update(&self.transcript, update, now_ms());
         self.emit_all(changes);
     }
 
@@ -333,6 +422,9 @@ impl<R: FnMut(Update)> Session<R> {
             Ok(Err(_)) => (TurnEnd::Other, None, None),
             Err(error) => (TurnEnd::Failed, None, Some(error.message)),
         };
+        // A turn the agent rejected may not have read the handoff it
+        // carried, so the next prompt carries it again.
+        self.thread.turn_ended(error.is_some());
         if let Some(error) = error {
             let notice = self.projector.notice(NoticeLevel::Error, error);
             self.emit(notice);

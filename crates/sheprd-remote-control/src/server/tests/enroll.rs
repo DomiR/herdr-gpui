@@ -62,6 +62,22 @@ fn tags_read_or_take_an_offer() {
 }
 
 #[test]
+fn shortcuts_read_or_take_an_offer() {
+    assert_eq!(
+        parse(args(&["shortcuts", "--offer", "--state-dir", "/s"])).unwrap(),
+        Invocation::Shortcuts {
+            state_dir: Some("/s".into()),
+            offer: true,
+        }
+    );
+    assert_eq!(
+        parse(args(&["shortcuts", "--help"])).unwrap(),
+        Invocation::Help
+    );
+    assert!(parse(args(&["shortcuts", "--nope"])).is_err());
+}
+
+#[test]
 fn the_daemon_enrolls_a_phone_and_says_where_it_answers() {
     let dir = tempfile::tempdir().unwrap();
     let state = web::tests::state(dir.path());
@@ -128,4 +144,17 @@ fn host_revocations_are_listed_and_cleared() {
         ),
         Response::Done
     );
+}
+
+#[test]
+fn relays_read_or_take_an_offer() {
+    assert_eq!(
+        parse(args(&["relays", "--offer"])).unwrap(),
+        Invocation::Relays {
+            state_dir: None,
+            offer: true,
+        }
+    );
+    assert!(parse(args(&["relays", "--nope"])).is_err());
+    assert!(USAGE.contains("relays [--offer]"));
 }

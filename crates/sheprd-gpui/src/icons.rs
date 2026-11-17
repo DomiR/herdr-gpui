@@ -1,7 +1,7 @@
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
 
-pub(super) struct Icons;
+pub(crate) struct Icons;
 
 /// Declares each agent mark once: its variant, Herdr's canonical
 /// `agent_label` identity, and the embedded asset named after that identity.
@@ -288,6 +288,7 @@ embedded_icons! {
     "board.svg",
     "brain.svg",
     "chart.svg",
+    "chat.svg",
     "check.svg",
     "chevron-down.svg",
     "chevron-left.svg",
@@ -305,6 +306,7 @@ embedded_icons! {
     "code.svg",
     "coffee-full.svg",
     "coffee.svg",
+    "collapse-all.svg",
     "computer.svg",
     "copy.svg",
     "cpu.svg",
@@ -313,6 +315,7 @@ embedded_icons! {
     "diff-unified.svg",
     "error.svg",
     "estimate.svg",
+    "expand-all.svg",
     "external.svg",
     "fan-out.svg",
     "file.svg",

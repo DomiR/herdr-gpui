@@ -72,12 +72,22 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         HostCommand::Select(id) => HostOp::Select { id },
         HostCommand::Mute { host, muted } => HostOp::Mute { host, muted },
         HostCommand::Tag { id, tags } => HostOp::Tag { id, tags },
+        HostCommand::Update(host) => HostOp::Update { host },
     };
     match context.call(Request::Host, op)? {
         Response::Done { message } => Ok(Output::message(message)),
         Response::Host {
             reply: Reply::Hosts { hosts },
         } => Output::data(text::hosts(&hosts), &hosts),
+        Response::Host {
+            reply: Reply::Update { host, latest, note },
+        } => {
+            let json = serde_json::json!({ "host": host, "latest": latest, "note": note });
+            match latest {
+                Some(latest) => Output::data(text::update_asked(&host, &latest), &json),
+                None => Ok(Output::data(text::no_update(&host, note.as_deref()), &json)?.nothing()),
+            }
+        }
         response => Err(unexpected(response)),
     }
 }
@@ -133,6 +143,19 @@ pub(super) fn usage(context: &Context) -> crate::Result<Output> {
             let empty = matches!(&reply, Reply::Usage { usage, .. } if usage.is_empty());
             let output = Output::data(text::usage(&reply), &reply)?;
             Ok(if empty { output.nothing() } else { output })
+        }
+        response => Err(unexpected(response)),
+    }
+}
+
+pub(super) fn usage_pick(context: &Context) -> crate::Result<Output> {
+    match context.call(Request::Host, HostOp::UsagePick)? {
+        Response::Host {
+            reply: Reply::UsagePick(pick),
+        } => {
+            let none = pick.agent.is_none();
+            let output = Output::data(text::usage_pick(&pick), &pick)?;
+            Ok(if none { output.nothing() } else { output })
         }
         response => Err(unexpected(response)),
     }

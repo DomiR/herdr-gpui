@@ -150,6 +150,10 @@ is required. It joins an existing core first, otherwise starts your own
 `herdr-core` or the bundled companion. Source builds need a usable herdr-core
 binary for this path.
 
+Once Sheprd finds that Herdr 1 is not installed, it keeps using herdr-core
+without retrying Herdr 1 in the background. If you install Herdr 1 later,
+use Reconnect to check for it.
+
 If you already use [Herdr 1](https://herdr.dev/), Sheprd connects to its sessions
 and may start your installed `herdr server` when the target session is absent.
 It does not upgrade or migrate your personal daemon or move existing Herdr 1
@@ -261,7 +265,11 @@ nix run github:sheprd-labs/sheprd
 ```
 
 The flake builds with the toolchain pinned in `rust-toolchain.toml` on x86_64 and
-ARM64 Linux. Like the packages, it never updates itself.
+ARM64 Linux, and Apple Silicon macOS (14.2 or newer). On macOS, `nix build`
+also creates `result/Applications/Sheprd.app`, including the pinned herdr-core
+and the native Bluetooth helper; launch it with `open result/Applications/Sheprd.app`.
+Linux users supply their own Herdr or herdr-core daemon. Nix builds never update
+themselves; upgrade through Nix.
 
 ### Windows installers
 
@@ -468,6 +476,9 @@ surfaces it is sent, and sends semantic input back. For herdr-core, it uses
 native cell presentation. Each daemon owns its terminal processes; the app
 keeps its own views and preferences. Closing or detaching the GUI leaves the
 daemons and their terminals running. Existing Herdr 1 sessions stay on Herdr 1.
+
+See the [Herdr 2 acceptance matrix](docs/herdr2-acceptance.md) for the audited
+feature scope, remaining gaps, implementation owners, and pending runtime QA.
 
 ### macOS Git permission errors
 

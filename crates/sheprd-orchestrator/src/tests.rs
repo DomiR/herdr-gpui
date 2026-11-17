@@ -11,6 +11,14 @@ mod azure_organization;
 mod azure_saved;
 mod azure_token;
 mod beads;
+
+fn beads() -> SourceKey {
+    SourceKey {
+        provider: Provider::Beads,
+        host: "local".into(),
+        repository: "/Users/me/src/herdr-gpui".into(),
+    }
+}
 mod beads_claim;
 mod beads_only;
 mod beads_redirect;
@@ -37,6 +45,7 @@ mod gitlab_merge_requests;
 mod gitlab_oauth;
 mod gitlab_recent;
 // The private credential file these save to is Unix-only.
+mod durable_hosts;
 #[cfg(unix)]
 mod gitlab_renewal;
 mod gitlab_saved_turns;
@@ -51,6 +60,7 @@ mod linear_create;
 mod linear_move;
 mod linear_sub_issues;
 mod location;
+mod memory_location;
 mod naming;
 #[cfg(unix)]
 mod opening_script;
@@ -129,6 +139,9 @@ fn run(id: &str, owner: Owner) -> Run {
 
 fn session(run_id: &str) -> HerdrSession {
     HerdrSession {
+        checkout_token: None,
+        adopted: None,
+        target: None,
         run_id: run_id.into(),
         host: None,
         session: None,
@@ -138,13 +151,5 @@ fn session(run_id: &str) -> HerdrSession {
         },
         agent_name: "herdr-gpui-0123456789abcdef0123456".into(),
         updated_at: at("2026-10-08T06:12:47+00:00"),
-    }
-}
-
-fn beads() -> SourceKey {
-    SourceKey {
-        provider: Provider::Beads,
-        host: "local".into(),
-        repository: "/Users/me/src/herdr-gpui".into(),
     }
 }

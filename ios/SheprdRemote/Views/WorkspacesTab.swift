@@ -2,9 +2,11 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// One workspace of one computer, which the Workspaces tab opens.
-struct WorkspaceKey: Codable, Hashable {
+struct WorkspaceKey: Codable, Hashable, Identifiable {
     let device: String
     let workspace: String
+
+    var id: Self { self }
 }
 
 extension EnvironmentValues {
@@ -26,10 +28,13 @@ extension EnvironmentValues {
 /// index on its edge, as Contacts has.
 struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
-    @State private var query = ""
+    /// Shared with the iPad sidebar's Chats tab, so one search follows
+    /// the person across both.
+    @Binding var query: String
     /// The computer whose page is open from its header menu.
     @State private var details: String?
     @State private var forgetting: Computer?
+    @AppStorage(WorkspacesShows.key) private var shows = WorkspacesShows.workspaces
 
     /// Workspaces open at once before the list needs its index: about a
     /// screenful on a phone.
@@ -37,8 +42,15 @@ struct WorkspacesTab: View {
 
     var body: some View {
         Group {
-            if query.isEmpty { list } else { SearchResults(query: query) }
+            if !query.isEmpty {
+                SearchResults(query: query)
+            } else if shows == .pullRequests {
+                PullRequestsList(shows: $shows)
+            } else {
+                list
+            }
         }
+        .gitHubRefresh(showsLists: query.isEmpty && shows == .pullRequests)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Workspaces, chats, terminals")
         // No title, as Home and Settings have none; the search names it.
         .navigationBarTitleDisplayMode(.inline)
@@ -49,7 +61,7 @@ struct WorkspacesTab: View {
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }
         #endif
         .toolbar {
-            if query.isEmpty, machines.count > 1 {
+            if query.isEmpty, shows == .workspaces, machines.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     let shown = machines.map(\.id)
                     let folded = model.collapsed.computers.allCollapsed(shown)
@@ -70,6 +82,7 @@ struct WorkspacesTab: View {
 
     private var list: some View {
         List {
+            WorkspacesShowsPicker(shows: $shows)
             TagFilterBar()
             ForEach(machines) { machine in
                 let collapsed = model.collapsed.computers.contains(machine.id)
@@ -121,10 +134,10 @@ struct WorkspacesTab: View {
         }
     }
 
-    /// The computers the tag filter leaves.
+    /// The computers the filter leaves.
     private var machines: [Fleet.Machine] {
-        let tag = ComputerTags.active(model.tagFilter.tag, among: model.computers)
-        return model.fleet.machines.filter { $0.computer.matches(tag: tag) }
+        let shown = model.tagFilter.shown(among: model.computers)
+        return model.fleet.machines.filter { shown.contains($0.computer.device) }
     }
 
     private var openWorkspaces: Int {
@@ -398,7 +411,8 @@ struct WorkspacePullRequestBadge: View {
     var workspace: Home.Workspace
 
     var body: some View {
-        if let pullRequest = workspace.pullRequest {
+        // GitHub's own answer when the phone read it, else the computer's.
+        if let pullRequest = GitHubDirect.shared.badge(for: workspace) {
             PullRequestPill(pullRequest: pullRequest)
         } else if let commits = workspace.unopenedCommits {
             UnopenedPill(commits: commits)

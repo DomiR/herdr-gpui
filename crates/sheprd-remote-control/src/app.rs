@@ -4,11 +4,15 @@
 //! parts off its UI thread and draws the rest.
 
 pub mod config;
+pub mod edited;
 pub mod enroll;
 mod error;
+pub mod firewall;
 pub mod pairing;
 pub mod qr;
+pub mod relay_enroll;
 pub mod service;
+pub mod shortcuts;
 pub mod tags;
 
 pub use error::{Error, Result};

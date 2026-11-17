@@ -37,7 +37,8 @@ pub enum Placement {
 /// 15: `link.make`.
 /// 16: `doc link`.
 /// 17: `window` `alerts` (upstream's 12).
-pub const PROTOCOL_VERSION: u32 = 17;
+/// 18: `chat` `shortcuts` (upstream's 13).
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

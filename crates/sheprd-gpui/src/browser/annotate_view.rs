@@ -20,6 +20,7 @@ mod delivery;
 mod panel;
 #[cfg(target_os = "macos")]
 mod recording;
+mod remote;
 mod screenshots;
 
 /// What the next note will be about, picked but not yet written, and its

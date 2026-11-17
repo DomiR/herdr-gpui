@@ -37,6 +37,7 @@ mod keymap;
 #[cfg(windows)]
 mod launch_at_login;
 mod link;
+mod link_handlers;
 mod listening_ports;
 mod local_ports;
 mod mods;
@@ -51,11 +52,13 @@ mod pane_move;
 mod port_forward;
 mod processes;
 mod protocol;
+mod public_relays;
 mod px0;
 #[cfg(any(target_os = "macos", test))]
 mod record;
 mod remote;
 mod remote_control;
+mod remote_update;
 mod review;
 mod root;
 mod security;

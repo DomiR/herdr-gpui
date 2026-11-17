@@ -405,7 +405,7 @@ pub(super) struct Palette {
     target: Option<Target>,
     doc: Option<Entity<crate::doc_view::DocEditor>>,
     doc_entries: Vec<Entry>,
-    filter: Filter,
+    pub(super) filter: Filter,
     /// Narrows Go To to agents in one status; other filters ignore it.
     agent_filter: AgentFilter,
     query: String,
