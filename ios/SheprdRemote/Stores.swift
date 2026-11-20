@@ -24,17 +24,35 @@ final class ChatStore {
     private(set) var diverged = false
     /// Prompts this phone sent that the transcript does not show yet.
     private(set) var outgoing: [Outgoing] = []
+    /// Why the computer would not show the chat, while nothing came.
+    var problem: String?
+    /// The message effects of this chat: a transcript from the cache or a
+    /// snapshot only notes them, and live changes play the new ones.
+    let effects = ChatEffectsModel()
 
     init(key: PaneKey, cached: Cache.CachedChat?) {
         self.key = key
         transcript = cached?.transcript
         cursor = cached?.cursor
+        if let transcript { effects.history(transcript) }
     }
+
+    #if DEBUG
+    /// A chat no computer sends, current as it is (`-sampleChat YES`).
+    init(key: PaneKey, sample: Transcript) {
+        self.key = key
+        transcript = sample
+        connected = true
+        stale = false
+        effects.history(sample)
+    }
+    #endif
 
     func apply(_ event: LiveEvent) {
         switch event {
         case let .chatSnapshot(snapshot):
             transcript = snapshot.transcript
+            effects.history(snapshot.transcript)
             cursor = snapshot.cursor
             connected = snapshot.connected
             stale = false
@@ -56,6 +74,7 @@ final class ChatStore {
                 cursor = item.cursor
             }
             transcript = current
+            effects.live(current, changed: changes.compactMap(\.change.entry))
         case let .chatConnection(_, connected):
             self.connected = connected
         default:
@@ -195,19 +214,27 @@ final class TermStore {
     }
 }
 
-/// The computers collapsed in the Workspaces tab, kept on this phone and
-/// shared by its windows.
+/// The computers collapsed in the Workspaces tab and the sections
+/// collapsed on Home, kept on this phone and shared by its windows.
 @MainActor
 @Observable
 final class CollapsedStore {
     private static let key = "collapsedComputers"
 
+    private static let homeKey = "collapsedHomeSections"
+
     var computers: CollapsedComputers {
         didSet { UserDefaults.standard.set(computers.devices.sorted(), forKey: Self.key) }
     }
 
+    /// Home's sections fold as computers do, by `ChatList.key(_:sort:)`.
+    var home: CollapsedComputers {
+        didSet { UserDefaults.standard.set(home.devices.sorted(), forKey: Self.homeKey) }
+    }
+
     init() {
         computers = CollapsedComputers(UserDefaults.standard.stringArray(forKey: Self.key) ?? [])
+        home = CollapsedComputers(UserDefaults.standard.stringArray(forKey: Self.homeKey) ?? [])
     }
 }
 
@@ -238,7 +265,7 @@ final class TermKeyStore {
 }
 
 /// The tag and computer Home, the iPad sidebar, and Workspaces show agents
-/// and workspaces of (`AgentFilterMenu`, `TagFilterBar`), kept on this
+/// and workspaces of (`AgentFilterMenu`, `TagFilterMenu`), kept on this
 /// phone and shared by its windows. Read them through `ComputerTags.active`
 /// or `shown`: the tag may have left every computer since, and the computer
 /// been forgotten.

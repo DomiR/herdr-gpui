@@ -12,7 +12,9 @@ mod connect;
 #[cfg(unix)]
 mod control_dir;
 pub mod core_bridge;
+pub mod device_tags;
 mod discovery;
+pub mod edited;
 mod environment;
 mod error;
 mod event;
@@ -31,6 +33,7 @@ pub mod private_endpoint;
 pub mod private_file;
 mod process;
 mod queue;
+pub mod relay_host;
 mod remote_host;
 mod script;
 pub mod scrollback;

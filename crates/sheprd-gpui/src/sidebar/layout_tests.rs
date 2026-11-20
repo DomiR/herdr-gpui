@@ -611,6 +611,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _terminal_focus: terminal_focus,
         chrome_region: None,
         hosted: false,
+        chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chats: Default::default(),
         sound: Default::default(),
         bell: Default::default(),
@@ -736,6 +737,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         pending_toast: None,
         toast_motion: Default::default(),
         toasts_hidden: false,
+        traces: Default::default(),
         pending_releases: Vec::new(),
         selected_generation: 0,
         live: {
@@ -746,6 +748,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         focus,
         options: ConnectOptions::default(),
         last_queued_options: None,
+        last_typed: None,
         pending_resize: None,
         last_input: None,
         last_pointer: None,

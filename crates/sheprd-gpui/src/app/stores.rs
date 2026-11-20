@@ -7,7 +7,9 @@ use gpui::App;
 /// defaults, so they never read, overwrite, or ask about the user's data.
 pub(crate) struct Stores {
     agent_skill: crate::agent_skill::AgentSkill,
+    app_rename: crate::app_rename::AppRename,
     browser_tabs: crate::browser::Store,
+    chat_modes: crate::chat::modes::Remembered,
     dispatch_history: crate::dispatch::History,
     doc_links: crate::doc_link::Startup,
     fan_out_journal: crate::fan_out::Journal,
@@ -48,7 +50,9 @@ impl Stores {
         });
         Ok(Self {
             agent_skill: read(personal, crate::agent_skill::AgentSkill::load),
+            app_rename: read(personal, crate::app_rename::AppRename::load),
             browser_tabs,
+            chat_modes: read(personal, crate::chat::modes::Remembered::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
             doc_links: read(personal, crate::doc_link::Startup::load),
             fan_out_journal: read(personal, crate::fan_out::Journal::load),
@@ -87,9 +91,11 @@ impl Stores {
         self.palette_frecency.install(cx);
         self.dispatch_history.install(cx);
         self.worktree_landing.install(cx);
+        self.chat_modes.install(cx);
         self.fan_out_journal.install(cx);
         self.doc_links.install(cx);
         self.agent_skill.install_global(cx);
+        self.app_rename.install(cx);
         self.keychain_grants.install(cx);
         self.taskbar.install(cx);
         #[cfg(windows)]

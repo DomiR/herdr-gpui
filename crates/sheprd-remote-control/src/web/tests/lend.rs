@@ -92,7 +92,20 @@ fn lease() -> crate::control::github::LeaseAnswer {
     })
 }
 
+/// One lend at a time across this file's tests. The first lend in the
+/// process registers the "Lent" log line's callsite, and registering it on
+/// another thread while [`a_lent_token_never_reaches_the_log`] rebuilds
+/// tracing's interest cache can store that line as disabled after the
+/// rebuild, so the test would read an empty log.
+static LENDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn lent(state: &Shared, token: &str, host: &str) -> (StatusCode, serde_json::Value) {
+    let _one = LENDS.lock().await;
+    lend_unlocked(state, token, host).await
+}
+
+/// [`lent`], for a caller already holding [`LENDS`].
+async fn lend_unlocked(state: &Shared, token: &str, host: &str) -> (StatusCode, serde_json::Value) {
     let path = format!("/api/v2/github/token?host={host}");
     let (status, _, body) = send(state, authed(token, &path)).await;
     (status, serde_json::from_str(&body).unwrap())
@@ -372,9 +385,41 @@ async fn home_names_each_workspaces_repository_and_the_accounts_lent() {
     assert!(elsewhere["workspaces"][0].get("github").is_none());
 }
 
+/// Set in the child that [`a_lent_token_never_reaches_the_log`] runs alone.
+const LOG_ALONE: &str = "SHEPRD_TEST_LEND_LOG_ALONE";
+
+/// Whether a log line has a subscriber is decided once per process, so a
+/// parallel test meeting the line first, on a thread with none, can mark it
+/// off for every thread. The check runs again in a process of its own.
 #[test]
 fn a_lent_token_never_reaches_the_log() {
+    if std::env::var_os(LOG_ALONE).is_some() {
+        return lent_token_log_alone();
+    }
+    let output = sheprd_client::new_command(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "web::tests::lend::a_lent_token_never_reaches_the_log",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(LOG_ALONE, "1")
+        .output()
+        .unwrap();
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("1 passed"), "{report}");
+}
+
+fn lent_token_log_alone() {
     use std::sync::{Arc, Mutex};
+    // Held from before the subscriber is set until the lend is logged, so
+    // no other test registers the log line meanwhile (see `LENDS`).
+    let _one = LENDS.blocking_lock();
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
     impl std::io::Write for Log {
@@ -399,8 +444,6 @@ fn a_lent_token_never_reaches_the_log() {
     // every registered dispatcher instead, under its lock.
     let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _default = tracing::subscriber::set_default(subscriber);
-    // Parallel tests may have met the log's callsite with no subscriber.
-    tracing::callsite::rebuild_interest_cache();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -409,7 +452,7 @@ fn a_lent_token_never_reaches_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let state = lending_state(dir.path(), Lending::new(Vec::new(), gh_signed_in));
         let (_, token) = signed_in(&state, 1);
-        let (status, body) = lent(&state, &token, "github.com").await;
+        let (status, body) = lend_unlocked(&state, &token, "github.com").await;
         assert_eq!(
             (status, body["token"].as_str()),
             (StatusCode::OK, Some(GH_TOKEN))

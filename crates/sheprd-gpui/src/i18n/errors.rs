@@ -14,6 +14,7 @@ mod backdrop;
 mod caffeine;
 mod chat;
 mod chat_protocol;
+mod chat_pull_requests;
 mod client;
 mod clipboard;
 #[cfg(feature = "cloud")]
@@ -38,8 +39,10 @@ mod keymap;
 mod launch_at_login;
 mod link;
 mod link_handlers;
+mod listen_token;
 mod listening_ports;
 mod local_ports;
+mod machine;
 mod mods;
 mod nearby;
 mod notification_mutes;
@@ -56,6 +59,7 @@ mod public_relays;
 mod px0;
 #[cfg(any(target_os = "macos", test))]
 mod record;
+mod relay_token;
 mod remote;
 mod remote_control;
 mod remote_update;

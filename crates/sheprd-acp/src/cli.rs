@@ -9,6 +9,7 @@ use std::{
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
 mod session_helpers;
+mod traces;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
@@ -53,9 +54,13 @@ pub(crate) enum Parsed {
     Mirror(MirrorOptions),
     /// Project one verified running CLI process over standard streams.
     Observe(ObserveOptions),
+    /// Follow a T3 Code thread, read-only, without starting any agent.
+    T3(T3Options),
     /// List the agents installed here, one name per line.
     Agents,
     Session(crate::session_helpers::Command),
+    /// This host's index of agent sessions.
+    Traces(crate::traces::Command),
     Help,
     Version,
 }
@@ -104,6 +109,17 @@ pub(crate) struct MirrorOptions {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub(crate) struct T3Options {
+    pub endpoint: Option<sheprd_chat_protocol::EndpointId>,
+    pub pane: Option<String>,
+    /// The server's address; by default the one running on this computer.
+    pub server: Option<String>,
+    pub thread: String,
+    /// The access token `sheprd-t3 pair` kept.
+    pub token_file: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ObserveOptions {
     pub agent: TranscriptAgent,
     pub pane: Option<String>,
@@ -135,9 +151,29 @@ Usage:
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.
+  sheprd-acp traces index [--json]
+                        Index this host's Claude Code, Codex, Pi and omp sessions,
+                        reading only what changed; secrets are redacted.
+  sheprd-acp traces watch [--json]
+                        Index, then keep indexing as agents write; print each
+                        changed session (JSON lines with --json) until stopped.
+  sheprd-acp traces list [--agent AGENT] [--limit N] [--json]
+                        The most recently updated indexed sessions.
+  sheprd-acp traces activity [--days N] [--json]
+                        Sessions and messages per day and agent.
+  sheprd-acp traces peers [--json]
+                        Last acknowledged replication progress for each host route.
+  sheprd-acp traces exchange
+                        One bounded replication request on stdin and reply on stdout;
+                        used by connected Sheprd hosts over authenticated transport.
   sheprd-acp mirror codex|claude FILE [--pane ID] [--endpoint ID]
                         Watch an existing JSONL transcript, read-only; starts
                         no agent and changes no Herdr pane metadata. Prints
+                        its endpoint ID once ready. Stop with Ctrl+C.
+  sheprd-acp t3 THREAD --token-file FILE [--server URL] [--pane ID]
+                [--endpoint ID]
+                        Follow a T3 Code thread live, read-only, with the token
+                        `sheprd-t3 pair` kept in FILE; starts no agent. Prints
                         its endpoint ID once ready. Stop with Ctrl+C.
 
 Agents:
@@ -147,6 +183,7 @@ Agents:
              (or npx @agentclientprotocol/codex-acp)
   copilot    copilot --acp
   gemini     gemini --acp
+  kimi       kimi acp
   opencode   opencode acp
   pi         pi --mode rpc, or with --acp pi-acp (or npx pi-acp)
 
@@ -210,9 +247,17 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 })
                 .map_err(|_| Error::InvalidEndpoint(id));
         }
+        Some("t3") => {
+            args.next();
+            return t3(args);
+        }
         Some("mirror") => {
             args.next();
             return mirror(args);
+        }
+        Some("traces") => {
+            args.next();
+            return traces::parse(args);
         }
         Some("observe") => {
             args.next();
@@ -342,6 +387,40 @@ fn mirror(args: impl Iterator<Item = OsString>) -> Result<Parsed, Error> {
         }
     }
     Ok(Parsed::Mirror(options))
+}
+
+fn t3(args: impl Iterator<Item = OsString>) -> Result<Parsed, Error> {
+    let Some(mut args) = unless_help(args) else {
+        return Ok(Parsed::Help);
+    };
+    let thread = utf8(args.next(), "t3 THREAD")?;
+    let mut endpoint = None;
+    let mut pane = None;
+    let mut server = None;
+    let mut token_file = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--pane") => pane = Some(utf8(args.next(), "--pane")?),
+            Some("--server") => server = Some(utf8(args.next(), "--server")?),
+            Some("--token-file") => {
+                token_file = Some(PathBuf::from(
+                    args.next().ok_or(Error::MissingValue("--token-file"))?,
+                ));
+            }
+            Some("--endpoint") => {
+                let id = utf8(args.next(), "--endpoint")?;
+                endpoint = Some(id.parse().map_err(|_| Error::InvalidEndpoint(id))?);
+            }
+            _ => return Err(Error::UnknownOption(arg)),
+        }
+    }
+    Ok(Parsed::T3(T3Options {
+        endpoint,
+        pane,
+        server,
+        thread,
+        token_file: token_file.ok_or(Error::MissingValue("--token-file"))?,
+    }))
 }
 
 fn observe(args: impl Iterator<Item = OsString>) -> Result<Parsed, Error> {

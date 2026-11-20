@@ -11,6 +11,7 @@
 use sheprd_chat_protocol::{read_frame, write_frame};
 pub mod app_update;
 pub mod changes;
+pub mod desktop;
 pub mod edited;
 pub mod github;
 pub mod host_relay;
@@ -227,6 +228,10 @@ pub enum Request {
     /// relay the daemon listens on now. Sheprd never sends it to its own
     /// daemon, which follows `[remote] relays`.
     ShareRelays(relays::Offer),
+    /// This computer's listen tokens changed (`app::relay_tokens`): read
+    /// them again and reconnect the relays whose token changed. Answered
+    /// with [`Response::Done`].
+    RelayTokens,
     /// On a host: adds a phone another computer's user allowed, as
     /// `herdr-remote-control enroll` asks. Sheprd never sends it to its
     /// own daemon.
@@ -439,6 +444,10 @@ pub struct RelayStatus {
     pub label: crate::relay_label::RelayLabel,
     #[serde(flatten)]
     pub state: RelayState,
+    /// Whether the daemon listens there with a listen token, its own or
+    /// one shared with it. An older daemon leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub token: bool,
 }
 
 impl From<RelayState> for RelayStatus {
@@ -446,6 +455,7 @@ impl From<RelayState> for RelayStatus {
         Self {
             label: crate::relay_label::RelayLabel::default(),
             state,
+            token: false,
         }
     }
 }
@@ -533,6 +543,11 @@ pub enum PairingState {
         /// computer's API, so the dialog names it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
+        /// Another computer's Sheprd asking to open terminals here over SSH,
+        /// through this computer's relays: approving adds its key to
+        /// `~/.ssh/authorized_keys`, so the dialog says so.
+        #[serde(default, skip_serializing_if = "is_no")]
+        ssh: bool,
     },
     Approved {
         device: DeviceId,
@@ -573,6 +588,11 @@ fn yes() -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_yes(value: &bool) -> bool {
     *value
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_no(value: &bool) -> bool {
+    !*value
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]

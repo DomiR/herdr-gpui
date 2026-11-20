@@ -188,6 +188,16 @@ computer's own `[remote] relays`, which it never changes. When the daemon
 does not answer, the command writes the file itself; the daemon builds each
 change on the file and reads it again every minute, so no offer is lost.
 
+A private relay admits only computers presenting its operator's listen
+token. Sheprd keeps this computer's tokens in `STATE_DIR/relay/tokens.json`
+(`app::relay_tokens`, mode 0600), never in the config, and sends the
+daemon `RelayTokens` to read them again; a listener whose token changed
+reconnects with the new one. An offer may carry `tokens`, keyed by relay,
+so the user's other computers listen on the private relays shared with
+them; those are kept with the shared relays and dropped with them. An
+older daemon ignores the field. `sheprd remote status` says, per relay,
+whether it is listened on with a token (`token`), never the token.
+
 Bluetooth pairing works from another network: the sealed nearby offer
 also carries `relay` (the same fields as `GET /api/relay`), revealing it
 opens a one-dial pairing key on each relay derived from the offer's
@@ -248,6 +258,17 @@ and reports the first one that does (`HostRelayed`); this daemon and the
 phone check it again. Because
 the phone signs, the near computer cannot attach keys to a device it does
 not hold, and this works for a computer the phone paired directly too.
+
+Another computer's Sheprd can pair the way a phone does, over Bluetooth,
+when the two share no network (`docs/relay-plan.md`, Adding a nearby
+Sheprd from another network). `sheprd-remote-control desktop-pair` runs
+the phone's side of the code exchange, with Sheprd carrying its frames on
+stdio, then claims through this computer's relays with an `ssh-ed25519`
+key. On Allow, this daemon adds that key to `~/.ssh/authorized_keys`,
+restricted to loopback and marked with the device's ID (`ssh_access`), and
+splices that device's relay sessions to the local SSH server instead of
+serving it the API. Revoking the device removes the line. `relay-connect`
+is the `ProxyCommand` the adding side's `ssh` runs.
 
 The pairing QR prefers a Tailscale address when one is available, then a LAN
 address. The desktop dialog highlights the Tailscale connection and reveals

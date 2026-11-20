@@ -283,6 +283,21 @@ final class RemoteClient: Sendable {
         let _: EmptyAnswer = try await send("POST", "/api/term/\(Self.segment(pane))/paste", body: Body(text: text), bearer: bearer)
     }
 
+    /// The question the terminal agent in `pane` waits on, if any.
+    func termPrompt(pane: String, bearer: String) async throws -> TermPrompt? {
+        let answer: TermPrompt.Answer = try await send("GET", "/api/term/\(Self.segment(pane))/prompt", bearer: bearer)
+        return answer.prompt
+    }
+
+    /// Takes `choice` of `prompt`, the question as shown, with `text` for
+    /// a choice that takes words; refused when the question changed since,
+    /// even to another with the same choices.
+    func termChoose(_ choice: TermPrompt.Choice, of prompt: TermPrompt, text: String?, pane: String, bearer: String) async throws {
+        struct Body: Encodable { let question: [String]; let number: UInt32; let label: String; let text: String? }
+        let body = Body(question: prompt.question, number: choice.number, label: choice.label, text: text)
+        let _: EmptyAnswer = try await send("POST", "/api/term/\(Self.segment(pane))/prompt", body: body, bearer: bearer)
+    }
+
     /// A picture the computer stores and types the path of, as a file
     /// dropped on a terminal would.
     func termUpload(_ image: Data, pane: String, bearer: String) async throws {
@@ -380,6 +395,22 @@ final class RemoteClient: Sendable {
         components.queryItems = items.sorted { $0.key < $1.key }.map(URLQueryItem.init)
         // A query string reads `+` as a space.
         return (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+    }
+
+    /// Asks Claude, run once on its own, where the chat stands;
+    /// the summary arrives on `home` when it is done.
+    func summarize(pane: String, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/summarize", body: NoBody(), bearer: bearer)
+    }
+
+    /// A short title for the chat `pane` runs, from Claude run once on its
+    /// own; the chat is not renamed. The agent may take up to 90
+    /// seconds, so this waits longer than that for the computer to say why.
+    func suggestTitle(pane: String, bearer: String) async throws -> String {
+        struct Answer: Decodable { let title: String }
+        let answer: Answer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/title",
+                                            body: NoBody(), bearer: bearer, timeout: 100)
+        return answer.title
     }
 
     /// Names a workspace; it always has a name.

@@ -157,7 +157,7 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
     "terminals": [{
       "tab": "t2", "label": "zsh", "cwd": "/Users/me/code/sheprd", "zoomed": false,
       "panes": [{"pane": "p2", "label": null, "cwd": "/Users/me/code/sheprd", "focused": true}],
-      "agent": {"name": "claude", "status": "done", "pane": "p2", "title": "Fix the build"},
+      "agent": {"name": "claude", "status": "done", "pane": "p2", "title": "Fix the build", "transcript": true},
       "convert": {"agent": "claude", "pane": "p2"}
     }]
   }]
@@ -172,6 +172,44 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   `claude` run in a shell: `pane` is the pane it runs in and `title` its
   terminal title, both absent from older daemons. Home lists these tabs
   with the chats, by status, and opens the agent's pane.
+- `agent.transcript` is `true` when the agent's own conversation can be
+  read as a chat: Claude Code or Codex in a Herdr 1 pane, as
+  `sheprd_client::herdr::observe` lists them. The phone then opens it
+  with `{"type": "subscribe", "view": "chat", "pane": PANE}` on the
+  agent's pane, as it opens a chat, and `GET /api/v2/chat/{pane}` answers
+  the same. The daemon starts `sheprd-acp observe` for it then, on the
+  pane's host, with the session Herdr reports and the process's birth read
+  there; the transcript is `read_only`, its steps reach no notifications,
+  and no terminal is attached, so the pane keeps its size. At most eight
+  observers run; past that the oldest no phone follows ends. Where it
+  cannot be read (a Windows host, a session Herdr does not name, a Codex
+  launched to resume another session, a `CLAUDE_CONFIG_DIR` or
+  `CODEX_HOME` on macOS) the subscription answers `error`, and the
+  phone offers the terminal. Replies go to the terminal through
+  `/api/term/{pane}/paste` and Enter. Absent (false) from older daemons.
+- `GET /api/term/{pane}/prompt` answers `{"prompt": PROMPT}`, or `null`
+  when nothing waits: the numbered menu at the bottom of the pane's
+  screen, as `sheprd_client::herdr::prompt` reads it (Claude Code's
+  questions and permission prompts, Codex's approvals). It is a menu only
+  when exactly one choice carries the highlight (`❯` or `›`), so a numbered
+  list in an answer never is. `question` is its lines top to bottom,
+  `choices` each `{number, label, detail?, text?}` (`text: true` takes
+  typed words), and `selected` the highlighted index. Reading uses
+  `pane.read`, which neither attaches nor resizes.
+- `POST /api/term/{pane}/prompt` with `{"question", "number", "label",
+  "text"?}` takes that choice: the daemon reads the screen again, refuses
+  with 400 unless the question's lines are the ones the phone showed and
+  the choice is still there under that number and label (so a late answer
+  never approves another command with the same choices), then presses
+  Up or Down to it and Enter, typing `text` into a choice that takes
+  words first. A set of questions goes one at a time, ending on the
+  agent's own review, as at the desk.
+- A chat's `summary.first_prompt` is the start of its first prompt, which
+  names a chat its agent has not titled; absent before one is sent and
+  from older daemons.
+- A terminal pane's `job` is what runs in front of its shell:
+  `{"state": "running", "command": "cargo test"}` or `{"state": "idle"}`.
+  Only Herdr 2 says; it is absent for Herdr 1 and from older daemons.
 - A terminal's `convert` is what its menu may move into a chat, as
   Sheprd's Move Agent into Chat does: the agent's pane, and which agent it
   is. It is absent when nothing can move (`sheprd_client::herdr::convert`,
@@ -327,6 +365,24 @@ app learns the pane it should open:
   the agent can take up to 30 s. A refusal, such as a busy agent or one
   Herdr reports no session for, is a `409` whose `error` the phone shows;
   every refusal comes before the agent is touched, and leaves it running.
+- `POST /api/v2/chat/{pane}/summarize` asks Claude, run once on its own,
+  where the chat stands, from the end of its transcript, whatever the
+  chat's agent: Codex and Gemini cannot run without tools or MCP servers.
+  Claude runs with no tools, no MCP server, only the user's own settings,
+  and no saved session, in a fresh private folder and its own process
+  group, which ends with it; it is stopped after 90 s. Nothing reaches the
+  chat itself. It answers `202` at once, or `400` when nothing was said yet or three summaries are
+  already running, and the result reaches every phone as the chat's
+  `summary.row_summary` on `home`: `{"state": "pending", "since_ms"}`,
+  `{"state": "ready", "text", "at_ms"}`, or `{"state": "failed", "reason",
+  "at_ms"}`. The daemon keeps it until it restarts.
+- `POST /api/v2/chat/{pane}/title` asks Claude the same way for a short title for the chat (at most 40 characters, cut on a
+  word) and answers `{"title"}` when it is done; it does not rename the
+  chat. The Session sheet's Name from Chat button renames the chat to it
+  through `rename`. It answers `400` when nothing was said yet, `429` when
+  three agent runs are already going, `409` when no agent that can answer
+  is installed, `504` past 90 s, and `502` when the agent fails or answers
+  nothing.
 - `start` is what the chat begins with, as last picked on the phone:
   `{"mode"?, "option"?, "auto_accept"?}`. `mode` is the mode's id, or the
   choice's when `option` names the agent's mode setting. It goes before the
@@ -1013,7 +1069,7 @@ A `ios-testflight` job in `.github/workflows/ios.yml` builds and uploads on
 every push to `main` that touches `ios/**` or the v2 fixtures, and on each
 release tag; pull requests run only `ios-test` and the unsigned build.
 
-- `macos-26` runner with Xcode 26 (or later) selected explicitly.
+- `xcode-27` runner (macOS 27, Xcode 27): App Store Connect requires the iOS 27 SDK from April 2027, and the workflow fails on an older one.
 - `xcodegen`, then `xcodebuild archive` with automatic signing through an
   App Store Connect API key (`-allowProvisioningUpdates
   -authenticationKeyPath ... -authenticationKeyID ... -authenticationKeyIssuerID ...`),

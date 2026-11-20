@@ -4,6 +4,7 @@ use super::*;
 
 mod branding;
 mod focus;
+mod relay;
 
 #[cfg(windows)]
 const CHECKOUT: &str = r"C:\Users\me\src\herdr-gpui";

@@ -6,6 +6,7 @@
 mod accessibility;
 mod annotate;
 mod announcement;
+mod app_tab;
 mod backdrop;
 pub(crate) mod chrome_focus;
 pub(crate) mod clipboard;
@@ -48,6 +49,7 @@ pub(crate) mod prefix;
 mod recent_panes;
 mod reconnecting;
 mod regions;
+mod rename_offer;
 mod render;
 pub(crate) use notices::NoticeCard;
 mod report_issue;
@@ -87,6 +89,8 @@ mod shortcut_tests;
 mod status_bar_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typing_tests;
 
 #[cfg(feature = "integration-test")]
 use crate::smoke;
@@ -155,6 +159,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) catalog: endpoint::Catalog,
     pub(crate) cell_width: f32,
     /// Native views of the `herdr-acp` chats in this daemon's panes.
+    /// The rail beside an agent chat, shared by every chat in the window.
+    pub(crate) chat_rail_width: crate::panel_resize::PanelWidth,
     pub(crate) chats: crate::chat::Chats,
     /// Snapshots of checkouts taken at agent turns, and the dialog listing them.
     pub(crate) checkpoints: crate::checkpoint::Checkpoints,
@@ -274,6 +280,10 @@ pub(crate) struct SheprdWindow {
     /// The last pointer position over the panes, so a move event that did not move is not use.
     pub(crate) last_pointer: Option<Point<Pixels>>,
     pub(crate) last_queued_options: Option<ConnectOptions>,
+    /// When this window last typed, composed, or pasted, and into which of
+    /// Herdr's panes. Pointer motion, wheels, clicks, and focus changes are
+    /// not typing.
+    pub(crate) last_typed: Option<crate::chat::Typed>,
     /// The status line text the last link this window failed to follow
     /// left, so following the next one can clear it without touching an
     /// unrelated error.
@@ -452,6 +462,8 @@ pub(crate) struct SheprdWindow {
     /// Toasts sliding in and out of their corners.
     pub(crate) toast_motion: toasts::motion::ToastMotion,
     pub(crate) toasts_hidden: bool,
+    /// Agent sessions on this computer, for the Traces section.
+    pub(crate) traces: crate::traces::State,
     /// SSH tunnels to remote ports that listen on their host's loopback only.
     pub(crate) tunnels: crate::listening_ports::Tunnels,
     pub(crate) update_preview: Option<updater::State>,
@@ -579,6 +591,9 @@ impl SheprdWindow {
         if self.mod_panel_width.chosen().is_none() {
             self.mod_panel_width.restore(chrome.mod_panel_width);
         }
+        if self.chat_rail_width.chosen().is_none() {
+            self.chat_rail_width.restore(chrome.chat_rail_width);
+        }
         if self.review_files_width.chosen().is_none() {
             self.review_files_width.restore(chrome.review_files_width);
         }
@@ -695,6 +710,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
         self.poll_sessions(cx);
         self.flush_scrollbar(cx);
@@ -773,6 +789,7 @@ impl SheprdWindow {
         self.poll_core_terminals(window, cx);
         self.poll_overview(cx);
         self.poll_security(cx);
+        self.poll_traces(cx);
         self.poll_automations(cx);
         self.poll_tickets(cx);
         self.poll_remote_updates(window, cx);

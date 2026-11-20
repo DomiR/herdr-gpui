@@ -38,7 +38,11 @@ pub enum Placement {
 /// 16: `doc link`.
 /// 17: `window` `alerts` (upstream's 12).
 /// 18: `chat` `shortcuts` (upstream's 13).
-pub const PROTOCOL_VERSION: u32 = 18;
+/// 19: the `tab` family's `machine` requests, and the `machine` kind in
+/// `tab list` (upstream's 14).
+/// 20: `machine` `agent`, `exec`, `screenshot`, `click`, `type`, and `key`
+/// (upstream's 15).
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

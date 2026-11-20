@@ -15,23 +15,27 @@
 //! be reached shows its terminal cells as before.
 // i18n: migrated
 
+mod auto_convert;
 mod chats;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;
 pub(crate) mod core_pane;
 mod discovery;
+pub(crate) mod effects;
 mod existing;
 mod glide;
 mod harnesses;
 mod link;
 mod list;
+pub(crate) mod modes;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
 mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
+pub(crate) mod pull_requests;
 mod rail_folds;
 mod reader;
 mod remote_route;
@@ -44,11 +48,13 @@ mod start;
 mod summary;
 mod terminal;
 mod text;
+mod upload;
 mod view;
 pub(crate) mod visual;
 pub(crate) mod widgets;
 mod window;
 
+pub(crate) use auto_convert::Typed;
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
 
 /// The wall clock in milliseconds since the Unix epoch, which the program

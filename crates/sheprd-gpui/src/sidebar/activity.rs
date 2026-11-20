@@ -63,6 +63,7 @@ pub(super) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Automations => fl!("sidebar-activity-automations"),
         ActivityPanel::Ports => fl!("sidebar-activity-ports"),
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
+        ActivityPanel::Traces => fl!("sidebar-activity-traces"),
     }
     .into()
 }
@@ -81,6 +82,7 @@ fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Automations => "icons/automations.svg",
         ActivityPanel::Ports => "icons/plug.svg",
         ActivityPanel::Usage => "icons/chart.svg",
+        ActivityPanel::Traces => "icons/sessions.svg",
     }
 }
 
@@ -329,7 +331,8 @@ impl SheprdWindow {
                 | ActivityPanel::Automations
                 | ActivityPanel::Tickets
                 | ActivityPanel::Ports
-                | ActivityPanel::Usage,
+                | ActivityPanel::Usage
+                | ActivityPanel::Traces,
             ) => {
                 let focus = self
                     .activity
@@ -368,12 +371,13 @@ impl SheprdWindow {
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Tickets => self.render_tickets_section(cx),
             ActivityPanel::TicketsNative => self.render_native_tickets(cx),
+            ActivityPanel::Traces => self.render_traces_section(cx),
             ActivityPanel::PullRequests
-            | ActivityPanel::Issues
-            | ActivityPanel::Tasks
-            | ActivityPanel::Linear => {
-                return self.render_orchestrator_section();
-            }
+        | ActivityPanel::Issues
+        | ActivityPanel::Tasks
+        | ActivityPanel::Linear => {
+            return self.render_orchestrator_section();
+        }
         };
         let focus = self.activity.section_focus.clone();
         Some(
@@ -764,5 +768,6 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Automations => "activity-automations",
         ActivityPanel::Ports => "activity-ports",
         ActivityPanel::Usage => "activity-usage",
+        ActivityPanel::Traces => "activity-traces",
     }
 }

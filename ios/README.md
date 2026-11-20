@@ -15,6 +15,12 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- **Chat text:** an agent's replies are Markdown with the desktop's text sizes
+  (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
+  invisible ink revealed by a tap, and `::confetti` and the other screen
+  effects), which play once as a reply arrives and show at rest with a Replay
+  link afterwards (`docs/rich-chat.md`, Text size and effects). Reduce Motion
+  draws them at rest.
 - **Live Activities:** they put running chats on the lock screen and in the
   Dynamic Island.
 - **Launch:** it draws the last state from its cache at once, then catches up
@@ -33,13 +39,13 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemote/` | The app: `Fleet` (one link per computer), `Cache`, the pinned HTTPS and WebSocket client, pairing, Keychain, and `Views/` |
 | `SheprdRemoteWidgets/` | The lock screen and Dynamic Island layouts |
 | `Shared/` | The Live Activity's attributes, compiled into both targets |
-| `Mockups/` | The SwiftUI mockups the screens were picked from (`just ios-mockups`) |
+| `Mockups/` | The SwiftUI mockups the screens were picked from (`just ios-mockups`); the `effects` round draws text sizes and message effects with the app's own `Views/Effects` |
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
 ## Build and test
 
-Requires Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
 just ios-test      # Swift package tests on the Mac, no simulator
@@ -97,7 +103,14 @@ and nothing goes through your phone.
      opens a chat, as tapping a Live Activity does.
    - `-openTerm PANE` opens a terminal; `-type TEXT` then types into it
      (a newline presses Enter).
-   - `-tab workspaces|settings` opens that tab, and `-openWorkspace ID`
+   - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
+     into the Pull Requests tab's. With `-gitHubDemo signedIn`,
+     `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
+     its edge index does; `-homeJumpRow YES` jumps to that section's first
+     row, as its first dot does, and `-homeJumpSweep YES` first crosses every
+     entry from the bottom up, as a drag along the index does.
+   - `-tab workspaces|pullRequests|settings` opens that tab, and `-openWorkspace ID`
      opens that workspace's screen in it.
    - `-otherAgents YES` unfolds a workspace's other agents.
    - With `-openWorkspace`, `-openChanges YES` opens its changes; then
@@ -109,6 +122,9 @@ and nothing goes through your phone.
      `-askAgentName YES` asks the workspace's most recent agent chat for a
      short name and renames the workspace to it, as the alert's Ask button
      does; that prompts the chat's agent once.
+   - `-summarizeFirst YES` asks for the row summary of a workspace's first
+     chat with a reply, as its row's swipe does. It runs Claude Code once
+     on the computer, which costs a model call.
    - A workspace's screen ends with Close Workspace and, for a linked
      worktree, Delete Worktree. Both act on the paired computer's real
      workspaces, so try them on one made for the purpose.
@@ -122,6 +138,11 @@ and nothing goes through your phone.
      simulator has no microphone, and `-voiceConfirm YES` then presses Start
      which creates what the card shows. Run it
      against a sandboxed Herdr, not your own.
+   - `-sampleChat YES` opens a made-up chat that needs no daemon, for
+     screenshots of the chat screen without real prompts. `-sampleChat effects`
+     opens one with text sizes and message effects at rest; `-samplePlay NAME`
+     then asks for the screen effect NAME (`confetti`, `zap`, …) in its last
+     reply and plays it and every bubble a second after it opens.
    - With `-openLink`, `-session YES` opens the chat's session sheet and
      `-draft TEXT` types into its composer (`-draft /` lists the slash
      commands).

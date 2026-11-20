@@ -12,6 +12,7 @@ mod banners;
 mod board;
 mod adoption;
 mod browse;
+mod by_url;
 mod conversation;
 mod core_removal;
 mod create;
@@ -41,6 +42,7 @@ mod pull;
 mod remote;
 mod repo;
 mod rows;
+mod stack;
 mod status;
 mod sub_issues;
 mod tasks;
@@ -150,7 +152,7 @@ impl EventEmitter<Event> for OrchestratorView {}
 const REFRESH_GRACE: Duration = Duration::from_millis(1500);
 
 /// A dropdown under the search row; one is open at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Menu {
     Sort,
     State,
@@ -249,6 +251,8 @@ pub(crate) struct OrchestratorView {
     grouping: creators::Grouping,
     /// The dropdown open under the search row, if any.
     menu: Option<Menu>,
+    /// The room under each dropdown's control, which its menu fits in.
+    menu_room: browse::MenuRoom,
     /// How many repositories the Browse menu draws: its pages so far.
     browse_rows: usize,
     filters: Filters,
@@ -295,6 +299,9 @@ pub(crate) struct OrchestratorView {
     holders: HashMap<String, Vec<usize>>,
     /// Whether the shown list mixes backends, so rows mark their source.
     mixed_sources: bool,
+    /// The most characters of a shown row's number, which the pull request
+    /// number column grows to fit.
+    number_chars: usize,
     /// The open item's description, parsed once per change of its text.
     description: markdown::Markdown,
     dialog: Option<dispatch::Dialog>,
@@ -324,6 +331,8 @@ pub(crate) struct OrchestratorView {
     /// Conversation authors' avatars by URL.
     avatars: conversation::Avatars,
     merge_open: bool,
+    /// The stack popover, while open.
+    stack: stack::Popover,
     /// Hosts a dispatch could go to, while the dialog is open.
     hosts: Arc<Vec<crate::dispatch::Candidate>>,
     /// Which Herdr starts a dispatch on this machine.
@@ -381,6 +390,7 @@ impl OrchestratorView {
             sort: Sort::default(),
             grouping: creators::Grouping::default(),
             menu: None,
+            menu_room: browse::MenuRoom::default(),
             browse_rows: browse::MAX_ROWS,
             filters: Filters::default(),
             issue_source: IssueSource::default(),
@@ -405,6 +415,7 @@ impl OrchestratorView {
             scroll: UniformListScrollHandle::new(),
             lines: Vec::new(),
             mixed_sources: false,
+            number_chars: 0,
             holders: HashMap::new(),
             description: markdown::Markdown::default(),
             dialog: None,
@@ -422,6 +433,7 @@ impl OrchestratorView {
             dismissed: banners::Dismissed::default(),
             linear_shown: None,
             merge_open: false,
+            stack: stack::Popover::default(),
             hosts: Arc::default(),
             terminals: Vec::new(),
             core_removals: Vec::new(),

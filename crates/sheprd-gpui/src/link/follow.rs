@@ -155,6 +155,7 @@ pub(crate) fn poll(view: &SheprdWindow, window: &Window, cx: &mut Context<Sheprd
         }
         Some(Link::Open { .. }) => snapshot(view, LOCAL).is_some(),
         Some(Link::Focus(focus)) => focus_ready(view, focus),
+        Some(Link::Relay { .. }) => true,
     };
     let Some(handle) = MainWindow::of(window, cx) else {
         return;
@@ -207,6 +208,15 @@ fn follow_link(link: Link, handle: MainWindow, cx: &mut App) -> Result<Response,
                 )))
             })
             .unwrap_or(Err(Refusal::Closed)),
+        Link::Relay { relay, token } => {
+            let Ok(source) = handle.update(cx, |_, _, cx| cx.entity().downgrade()) else {
+                return Err(Refusal::Closed);
+            };
+            // i18n: data
+            let message = format!("Asking in Settings to add {relay}");
+            crate::settings_window::offer_linked_relay(source, relay, token, cx);
+            Ok(Response::done(message))
+        }
         Link::Open { path } => {
             let Ok(snapshot) = handle.read_with(cx, |view, _| snapshot(view, LOCAL)) else {
                 return Err(Refusal::Closed);

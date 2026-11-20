@@ -5,7 +5,8 @@ import UIKit
 /// Chat B: the latest turn as a document (the prompt as a heading, steps
 /// folded to one line, the answer, then its diffs folded to a line each),
 /// the running step pinned under the header, earlier turns summed up, and
-/// questions in a bottom sheet.
+/// questions in a bottom sheet. Once the prompt scrolls off the top, its
+/// first three lines stay pinned there.
 struct ChatScreen: View {
     @Environment(AppModel.self) private var model
     let key: PaneKey
@@ -20,16 +21,33 @@ struct ChatScreen: View {
         model.fleet.chatItems.first { $0.key == key }
     }
 
+    /// The terminal tab whose agent this conversation is, when it is a
+    /// terminal agent's rather than a chat's.
+    private var terminal: TerminalItem? {
+        guard item == nil else { return nil }
+        return model.fleet.terminalItems.first { $0.computer.device == key.device && $0.agent?.pane == key.pane }
+    }
+
     /// The chat's name as the computer last sent it, so a rename shows at
     /// once; the route's title until the home arrives.
     private var name: String {
-        item?.chat.title ?? title
+        item?.chat.title ?? terminal?.title ?? title
     }
 
     var body: some View {
         Group {
             if let store, let transcript = store.transcript {
-                ChatDocument(key: key, store: store, transcript: model.fleet.chat(transcript, for: key))
+                ChatDocument(key: key, store: store, transcript: model.fleet.chat(transcript, for: key), terminal: terminal)
+            } else if let problem = store?.problem {
+                ContentUnavailableView {
+                    Label("Can't show this conversation", systemImage: "text.bubble")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    if let route = terminal?.terminalRoute {
+                        RouteLink(route) { Text("Open the terminal") }.buttonStyle(.glassProminent)
+                    }
+                }
             } else {
                 ProgressView("Loading the chat…")
             }
@@ -59,11 +77,13 @@ struct ChatScreen: View {
             // inspector sits outside the chat's stack, so the bar's middle
             // is the chat's.
             ToolbarItem(placement: .principal) {
-                Button { showingSession = store != nil } label: {
+                Button { showingSession = store != nil && terminal == nil } label: {
                     VStack(spacing: 0) {
                         HStack(spacing: 4) {
                             Text(name).font(.headline).lineLimit(1)
-                            Image(systemName: "chevron.down.circle.fill").font(.caption).foregroundStyle(.tertiary)
+                            if terminal == nil {
+                                Image(systemName: "chevron.down.circle.fill").font(.caption).foregroundStyle(.tertiary)
+                            }
                         }
                         if let line = store?.transcript.map({ sessionLine(model.fleet.chat($0, for: key)) }), !line.isEmpty {
                             Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -72,7 +92,13 @@ struct ChatScreen: View {
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: width == .regular ? 480 : 360)
-                .accessibilityHint("Shows the session's settings")
+                .accessibilityHint(terminal == nil ? "Shows the session's settings" : "")
+            }
+            if let route = terminal?.terminalRoute {
+                ToolbarItem(placement: .topBarTrailing) {
+                    RouteLink(route) { Image(systemName: "apple.terminal") }
+                        .accessibilityLabel("Open the terminal")
+                }
             }
             if let usage = store?.transcript?.usage {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -90,6 +116,24 @@ struct ChatScreen: View {
             }
         }
         .onAppear {
+            #if DEBUG
+            if key == .sample {
+                store = ChatStore(key: key, sample: .sample)
+                return
+            }
+            if key == .effectsSample {
+                let play = UserDefaults.standard.string(forKey: "samplePlay")
+                let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
+                store = sample
+                if let play {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        sample.playSample(play)
+                    }
+                }
+                return
+            }
+            #endif
             store = model.fleet.openChat(key)
             model.recentDevice = key.device
             #if DEBUG
@@ -140,58 +184,48 @@ private struct ChatDocument: View {
     let key: PaneKey
     let store: ChatStore
     let transcript: Transcript
+    /// The terminal tab whose agent this is; replies go to its terminal.
+    let terminal: TerminalItem?
     @State private var problem: String?
     @State private var dismissedQuestion: PermissionId?
-    /// A link the agent wrote, shown in full before it opens.
-    @State private var pendingLink: URL?
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// Scrolled away from the latest, so the jump back shows.
+    @State private var away = false
+    /// How many of the latest turns show; earlier ones load on request.
+    @State private var shownTurns = 5
+    /// The latest prompt has scrolled up past the top of the chat.
+    @State private var promptAbove = false
 
     /// Lines stay this wide at most on an iPad or an unfolded iPhone, so
     /// the answer reads like a page rather than a banner.
     static let readableWidth: CGFloat = 680
 
     var body: some View {
-        let entries = transcript.entries
-        let start = entries.lastIndex { if case .user = $0.kind { true } else { false } } ?? 0
-        let earlier = entries[..<start]
-        let latest = entries[start...]
-        let tools = latest.compactMap { if case let .tool(tool) = $0.kind { tool } else { nil } }
+        let turns = ChatTurn.split(transcript.entries)
+        let tools: [Tool] = (turns.last ?? []).compactMap { entry in
+            if case let .tool(tool) = entry.kind { tool } else { nil }
+        }
+        let prompt: String? = if case let .user(text, _) = turns.last?.first?.kind { text } else { nil }
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if !earlier.isEmpty || transcript.truncated {
-                    DisclosureGroup {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(Array(earlier)) { EntryView(entry: $0) }
-                        }
+            LazyVStack(alignment: .leading, spacing: 16) {
+                let hidden = max(turns.count - shownTurns, 0)
+                if hidden > 0 {
+                    Button {
+                        shownTurns += 10
                     } label: {
-                        let turns = earlier.filter { if case .user = $0.kind { true } else { false } }.count
-                        Text("Earlier in this chat · \(turns) turn\(turns == 1 ? "" : "s")")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        Label("Show \(min(hidden, 10)) earlier of \(hidden)", systemImage: "arrow.up.circle")
+                            .font(.subheadline.weight(.medium))
                     }
+                    .buttonStyle(.glass)
+                    .frame(maxWidth: .infinity)
+                } else if transcript.truncated {
+                    Label("Older messages stay on the computer", systemImage: "clock.arrow.circlepath")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                if case let .user(text, _) = latest.first?.kind {
-                    HStack(alignment: .top, spacing: 10) {
-                        Rectangle().fill(.tint).frame(width: 3)
-                        Text(text).font(.title3.weight(.semibold)).textSelection(.enabled)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                if !tools.isEmpty {
-                    DisclosureGroup {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(tools, id: \.callId) { ToolRow(tool: $0) }
-                        }
-                        .padding(.top, 6)
-                    } label: {
-                        Label(stepsLine(tools), systemImage: "list.bullet.indent")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Divider()
-                }
-                ForEach(Array(latest.dropFirst())) { entry in
-                    if case .tool = entry.kind {} else { EntryView(entry: entry) }
-                }
-                ForEach(tools.flatMap(diffs), id: \.path) { diff in
-                    DiffBlock(path: diff.path, old: diff.old, new: diff.new)
+                ForEach(Array(turns.enumerated().dropFirst(hidden)), id: \.element.first?.id) { index, turn in
+                    if index > hidden { Divider().padding(.vertical, 8) }
+                    // Only the latest turn's prompt pins once scrolled past.
+                    ChatTurn(entries: turn, promptAbove: index == turns.count - 1 ? $promptAbove : nil)
                 }
                 if !transcript.queued.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -226,39 +260,77 @@ private struct ChatDocument: View {
             .padding(.bottom, 24)
         }
         .defaultScrollAnchor(.bottom)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height > 240
+        } action: { _, now in
+            away = now
+        }
+        // Dragging the conversation puts the keyboard away, as Messages does.
+        .scrollDismissesKeyboard(.interactively)
+        .coordinateSpace(.named(ChatEffectsModel.space))
+        .environment(\.chatEffects, store.effects)
+        // A screen effect plays over the chat alone, never the composer,
+        // and takes no touches.
+        .overlay {
+            let effects = store.effects
+            ScreenEffectOverlay(playing: effects.ledger.playing(at: .now)) { [effects] playing in
+                effects.target(of: playing)
+            }
+        }
+        // A picture opened full screen swipes through the chat's others.
+        .environment(\.chatPictures, transcript.pictures.map(GalleryPicture.init))
         .opacity(store.stale ? 0.6 : 1)
-        .safeAreaInset(edge: .bottom) {
+        .overlay(alignment: .top) {
+            if let prompt, promptAbove {
+                PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
+                    withAnimation(.snappy) { position.scrollTo(id: PinnedPrompt.anchor, anchor: .top) }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: promptAbove && prompt != nil)
+        // A bar, not an inset: what scrolls under it fades as under the
+        // system's own toolbars.
+        .safeAreaBar(edge: .bottom) {
             // The running turn's status sits where the turn grows, just
             // above the composer, not over the earlier answers at the top.
             VStack(spacing: 8) {
+                if away {
+                    Button {
+                        withAnimation(.snappy) { position.scrollTo(edge: .bottom) }
+                    } label: {
+                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.glass).buttonBorderShape(.circle)
+                    .accessibilityLabel("Jump to the latest")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 16)
+                    .transition(.scale.combined(with: .opacity))
+                }
+                if let terminal {
+                    PromptCard(key: key, agent: transcript.agent, waiting: terminal.needsYou, terminal: terminal.terminalRoute)
+                }
                 if transcript.status == .working {
                     RunningCapsule(transcript: transcript, tools: tools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                Composer(key: key, store: store, transcript: transcript, problem: $problem)
-                    .frame(maxWidth: Self.readableWidth + 40)
-                    .frame(maxWidth: .infinity)
+                Composer(
+                    key: key,
+                    store: store,
+                    transcript: transcript,
+                    destination: terminal == nil ? .chat : .terminal,
+                    problem: $problem
+                )
+                .frame(maxWidth: Self.readableWidth + 40)
+                .frame(maxWidth: .infinity)
             }
             .animation(.snappy, value: transcript.status == .working)
+            .animation(.snappy, value: away)
         }
-        .environment(\.openURL, OpenURLAction { url in
-            guard MarkdownView.webSchemes.contains(url.scheme?.lowercased() ?? "") else { return .discarded }
-            pendingLink = url
-            return .handled
-        })
-        .confirmationDialog(
-            "Open this link?",
-            isPresented: Binding(get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingLink
-        ) { url in
-            Button("Open in Safari") { UIApplication.shared.open(url) }
-        } message: { url in
-            Text(url.absoluteString)
-        }
+        .browsesLinks(schemes: MarkdownView.webSchemes)
         .sheet(item: question) { permission in
             QuestionSheet(key: key, permission: permission)
-                .presentationDetents([.medium, .large])
         }
     }
 
@@ -274,18 +346,37 @@ private struct ChatDocument: View {
         )
     }
 
-    private func stepsLine(_ tools: [Tool]) -> String {
-        let edited = Set(tools.filter { $0.kind == .edit }.flatMap(\.locations)).count
-        let steps = "\(tools.count) step\(tools.count == 1 ? "" : "s")"
-        return edited > 0 ? "\(steps) · \(edited) file\(edited == 1 ? "" : "s") changed" : steps
-    }
 
-    private func diffs(_ tool: Tool) -> [(path: String, old: String?, new: String)] {
-        tool.content.compactMap { if case let .diff(path, old, new) = $0 { (path, old, new) } else { nil } }
-    }
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
+    }
+}
+
+/// The latest prompt, three lines at most, over the top of the chat while
+/// its heading is scrolled away; a tap scrolls back to it.
+struct PinnedPrompt: View {
+    static let anchor = "latest-prompt"
+    let text: String
+    let reveal: () -> Void
+
+    var body: some View {
+        Button(action: reveal) {
+            HStack(alignment: .top, spacing: 10) {
+                Rectangle().fill(.tint).frame(width: 3)
+                Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: ChatDocument.readableWidth + 40)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .accessibilityLabel("Your prompt: \(text)")
+        .accessibilityHint("Scrolls to it")
     }
 }
 
@@ -346,48 +437,5 @@ private struct RunningCapsule: View {
         .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: ChatDocument.readableWidth)
         .padding(.horizontal, 16)
-    }
-}
-
-/// Questions A: a bottom sheet in thumb reach, full-width options, the
-/// "always" ones set apart.
-private struct QuestionSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let key: PaneKey
-    let permission: Permission
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(permission.title).font(.title3.weight(.semibold))
-            let always = permission.options.filter { $0.kind == .allowAlways || $0.kind == .rejectAlways }
-            ForEach(permission.options.filter { !always.contains($0) }) { option in
-                if option.kind == .allowOnce {
-                    Button { answer(option) } label: { Text(option.name).frame(maxWidth: .infinity) }
-                        .buttonStyle(.glassProminent).controlSize(.large).tint(Home.AgentStatus.blocked.color)
-                } else {
-                    Button { answer(option) } label: { Text(option.name).frame(maxWidth: .infinity) }
-                        .buttonStyle(.glass).controlSize(.large)
-                }
-            }
-            if !always.isEmpty {
-                Divider()
-                ForEach(always) { option in
-                    Button(option.name) { answer(option) }.font(.subheadline)
-                }
-            }
-        }
-        .padding(24)
-    }
-
-    /// The sheet leaves once the answer is allowed; a refused answer
-    /// brings the question back, and the sync bar says why.
-    private func answer(_ option: PermissionOption) {
-        Task {
-            guard await OwnerCheck.allows(option) else { return }
-            let fleet = model.fleet
-            Task { _ = await fleet.send(.answer(permission: permission.id, option: option.id), to: key) }
-            dismiss()
-        }
     }
 }

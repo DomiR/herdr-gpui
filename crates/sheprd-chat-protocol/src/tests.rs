@@ -14,6 +14,8 @@ mod harnesses;
 mod media;
 mod notices;
 mod origin;
+mod pull_requests;
+mod questions;
 mod revisions;
 mod wire;
 
@@ -57,6 +59,7 @@ fn permission(id: u64) -> Permission {
             kind: PermissionKind::AllowOnce,
             name: "Allow".to_owned(),
         }],
+        question: None,
         title: "Run cargo test?".to_owned(),
     }
 }

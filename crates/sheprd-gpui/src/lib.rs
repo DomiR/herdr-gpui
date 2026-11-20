@@ -13,6 +13,7 @@ mod app;
 #[cfg(any(target_os = "macos", windows, test))]
 mod app_badge;
 mod app_icon;
+mod app_rename;
 mod automations;
 mod avatars;
 mod backdrop;
@@ -100,6 +101,7 @@ mod log_targets;
 mod log_window;
 #[cfg(feature = "moonframe")]
 mod luau_window;
+mod machine;
 mod mark_layer;
 mod markdown_view;
 mod menu;
@@ -170,8 +172,10 @@ mod theme_picker;
 mod tickets;
 mod titlebar;
 mod toggles;
+mod traces;
 mod truncate;
 mod update_panel;
+mod upload_chips;
 mod usage;
 mod window;
 mod window_state;

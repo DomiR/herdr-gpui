@@ -55,6 +55,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             agent_sort: Some(AgentSort::Priority),
             notes_width: None,
             mod_panel_width: None,
+            chat_rail_width: None,
             review_files_width: None,
             device_order: Vec::new(),
             issue_layout: None,
@@ -75,6 +76,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             agent_sort: Some(AgentSort::Priority),
             notes_width: None,
             mod_panel_width: None,
+            chat_rail_width: None,
             review_files_width: None,
             device_order: Vec::new(),
             issue_layout: None,
@@ -102,6 +104,7 @@ fn only_a_toggled_sort_is_stored_and_older_files_migrate() {
         agent_sort,
         notes_width: None,
         mod_panel_width: None,
+        chat_rail_width: None,
         review_files_width: None,
         device_order: Vec::new(),
         issue_layout: None,
@@ -179,6 +182,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             agent_sort: Some(AgentSort::Grouped),
             notes_width: None,
             mod_panel_width: None,
+            chat_rail_width: None,
             review_files_width: None,
             device_order: Vec::new(),
             issue_layout: None,
@@ -191,6 +195,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             agent_sort: Some(AgentSort::Priority),
             notes_width: Some(420.),
             mod_panel_width: None,
+            chat_rail_width: None,
             review_files_width: None,
             device_order: Vec::new(),
             issue_layout: None,
@@ -252,6 +257,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
                     agent_sort: None,
                     notes_width: None,
                     mod_panel_width: None,
+                    chat_rail_width: None,
                     review_files_width: None,
                     device_order: Vec::new(),
                     issue_layout: None,
@@ -268,6 +274,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
         agent_sort: None,
         notes_width: None,
         mod_panel_width: None,
+        chat_rail_width: None,
         review_files_width: None,
         device_order: Vec::new(),
         issue_layout: None,
@@ -289,6 +296,7 @@ fn invalid_sidebar_splits_preserve_other_preferences() {
         agent_sort: Some(AgentSort::Priority),
         notes_width: None,
         mod_panel_width: None,
+        chat_rail_width: None,
         review_files_width: None,
         device_order: Vec::new(),
         issue_layout: None,
@@ -338,6 +346,7 @@ fn sidebar_split_roundtrips_including_boundaries_and_reset() {
             agent_sort: Some(AgentSort::Priority),
             notes_width: None,
             mod_panel_width: None,
+            chat_rail_width: None,
             review_files_width: None,
             device_order: Vec::new(),
             issue_layout: None,
@@ -368,6 +377,7 @@ fn endpoint_paths_use_stable_fnv1a() {
 
 mod activity_last_opened;
 mod activity_panel;
+mod chat_rail_width;
 mod device_order;
 mod issue_layout;
 mod notes_width;

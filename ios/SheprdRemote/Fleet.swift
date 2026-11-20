@@ -50,13 +50,26 @@ struct TerminalItem: Identifiable, Hashable {
     /// The agent Herdr detects in it, such as `claude` run in a shell.
     var agent: Home.TerminalRow.DetectedAgent? { terminal.agent }
     var title: String { agent?.title ?? terminal.label }
+    /// What closing its row closes: the whole tab.
+    var closeTarget: CloseTarget? {
+        terminal.firstPane.map { .tab(PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
+    }
     var needsYou: Bool { agent?.status == .blocked }
     /// When the computer saw its agent last change state.
     var changed: Date? { agent?.changedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var working: Bool { agent?.status == .working }
 
-    /// Where a list opens it: the agent's pane, else the focused one.
+    /// Where a list opens it: an agent's conversation, when its computer
+    /// shows it as a chat, else the agent's pane, else the focused one.
     var route: Route? {
+        if let agent, agent.opensAsChat, let pane = terminal.agentPane {
+            return .chat(PaneKey(device: computer.device, pane: pane.pane), title: title)
+        }
+        return terminalRoute
+    }
+
+    /// The terminal itself, at the agent's pane or the focused one.
+    var terminalRoute: Route? {
         terminal.agentPane.map { .term(PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
     }
 }
@@ -604,6 +617,31 @@ final class Fleet {
         }
     }
 
+    /// Asks for a chat's row summary; every phone's list shows it when the
+    /// computer has it.
+    func summarize(_ key: PaneKey) async throws {
+        let pane = key.pane
+        try await call(key.device) { client, token in
+            try await client.summarize(pane: pane, bearer: token)
+        }
+    }
+
+    /// A short title for a chat from Claude, run once on its own.
+    func suggestTitle(_ key: PaneKey) async throws -> String {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.suggestTitle(pane: pane, bearer: token)
+        }
+    }
+
+    /// Closes the terminal tab a pane is in, with every pane in it.
+    func closeTab(_ key: PaneKey) async throws {
+        let pane = key.pane
+        _ = try await call(key.device) { client, token in
+            try await client.termAction(.closeTab, pane: pane, bearer: token)
+        }
+    }
+
     /// Names a chat or the terminal tab a pane is in; the next `home` from
     /// the computer carries the name to every list.
     func rename(_ key: PaneKey, to label: String) async throws {
@@ -818,6 +856,9 @@ final class Fleet {
         case let .event(.refused(view, message)):
             log.error("\(self.machines[index].computer.name, privacy: .public) refused \(String(describing: view), privacy: .public): \(message, privacy: .public)")
             if case let .term(pane) = view, let store = terms[PaneKey(device: device, pane: pane)], store.screen == nil {
+                store.problem = message
+            }
+            if case let .chat(pane) = view, let store = chats[PaneKey(device: device, pane: pane)], store.transcript == nil {
                 store.problem = message
             }
         case let .event(.reload(.term(pane))):
