@@ -11,7 +11,9 @@ pub(crate) mod chat_title;
 mod convert;
 mod core;
 mod daemon;
+mod launcher;
 mod layout;
+mod new_workspace;
 mod observed;
 mod recency;
 pub(crate) mod row_summary;
@@ -22,10 +24,14 @@ pub(crate) use api::ApiMethod;
 pub(crate) use attach::TermHold;
 pub(crate) use chat::{Chat, Event, Summary, View};
 pub(crate) use convert::Error as ConvertError;
-pub(crate) use core::{Keeper, arrangeable};
+#[cfg(test)]
+pub(crate) use core::project_spaces;
+pub(crate) use core::{Keeper, TabRef, arrangeable};
+pub(crate) use launcher::Launcher;
 #[cfg(test)]
 pub(crate) use layout::TerminalAgent;
 pub(crate) use layout::{Chat as ChatRow, Job, Layout, Terminal, TerminalPane, Workspace};
+pub(crate) use new_workspace::NewWorkspace;
 pub(crate) use observed::observable;
 pub(crate) use row_summary::RowSummary;
 
@@ -100,6 +106,8 @@ pub(crate) struct Hub {
     _daemon: daemon::Daemon,
     all: broadcast::Sender<(String, Event)>,
     api: api::Api,
+    /// Whether the chat program lets chats switch agents, as last asked.
+    asked: launcher::Asked,
     /// Where chat sockets live; `None` resolves from the environment.
     chat_dir: Option<PathBuf>,
     chats: Mutex<HashMap<String, (EndpointId, Arc<Chat>)>>,
@@ -170,6 +178,7 @@ impl Hub {
             _daemon: daemon,
             all,
             api,
+            asked: launcher::Asked::default(),
             chat_dir,
             chats: Mutex::new(HashMap::new()),
             core: Some(core),
@@ -261,6 +270,7 @@ impl Hub {
             api: api::Api::new(Some(
                 client_socket.unwrap_or_else(|| PathBuf::from("/nonexistent/herdr-client.sock")),
             )),
+            asked: launcher::Asked::default(),
             chat_dir,
             chats: Mutex::new(HashMap::new()),
             core: None,
@@ -292,6 +302,11 @@ impl Hub {
 
     pub(crate) fn watch_layout(&self) -> watch::Receiver<Arc<Layout>> {
         self.layout.clone()
+    }
+
+    /// The primary Herdr 1 session's own layout, whose boot favorites follow.
+    pub(crate) fn watch_primary(&self) -> watch::Receiver<Arc<Layout>> {
+        self.primary.clone()
     }
 
     /// Every step of every chat, tagged with its pane.
@@ -326,8 +341,7 @@ impl Hub {
         if sessions::in_wsl(workspace) {
             return Err(Error::WslChat);
         }
-        let program = self.program().ok_or(Error::ProgramMissing)?;
-        let program = program.as_path();
+        let launcher = self.launcher().await?;
         let layout = self.layout();
         let folder = layout
             .workspace(workspace)
@@ -335,22 +349,23 @@ impl Hub {
             .cwd
             .clone();
         if let Some(core) = self.core_for_work().await? {
-            let (cwd, program) = (cwd.unwrap_or(&folder).to_owned(), program.to_owned());
+            let cwd = cwd.unwrap_or(&folder).to_owned();
             // Labelled for its workspace, so Sheprd puts it in a tab there.
             let workspace = workspace.to_owned();
             return on_core(move || {
-                core.open_chat(agent, &program, &cwd, Some(place(&workspace, &folder)))
+                core.open_chat(agent, &launcher, &cwd, Some(place(&workspace, &folder)))
             })
             .await;
         }
         let response = self
             .call(
                 ApiMethod::TabCreate,
-                tab_params(workspace, cwd.unwrap_or(&folder), agent, program),
+                tab_params(workspace, cwd.unwrap_or(&folder), agent, &launcher.program),
             )
             .await?;
         let (_, pane) = created_tab(&response).ok_or(Error::Response)?;
-        self.run_line(&pane, &command_line(agent)).await?;
+        self.run_line(&pane, &command_line(&launcher, agent))
+            .await?;
         Ok(pane)
     }
 
@@ -364,96 +379,6 @@ impl Hub {
         )
         .await
         .is_ok()
-    }
-
-    /// A new workspace in `cwd`, on a new worktree when `branch` is given,
-    /// with a chat running `agent` in it, in the Herdr 1 `session` this
-    /// daemon follows by that name (the primary otherwise). While a core answers the chat
-    /// starts there, in its unlisted group: the core has no workspaces or
-    /// worktrees, so a branch's checkout is made here, never by Herdr 1.
-    pub(crate) async fn create_workspace(
-        &self,
-        cwd: &str,
-        branch: Option<&str>,
-        agent: Agent,
-        session: Option<&str>,
-    ) -> Result<CreatedWorkspace> {
-        // As in [`Hub::start_chat`]: the program here cannot run in a
-        // distribution, and a core would open the chat on this computer.
-        if session.is_some_and(sessions::is_wsl) {
-            return Err(Error::WslChat);
-        }
-        let program = self.program().ok_or(Error::ProgramMissing)?;
-        let program = program.as_path();
-        if let Some(core) = self.core_for_work().await? {
-            // Herdr 2 keeps no Herdr 1 session: asked for a named one, the
-            // workspace could not be where it was asked for.
-            if session.is_some_and(|name| self.sessions.get(name).is_some()) {
-                return Err(Error::SessionOnHerdr2);
-            }
-            let (cwd, program) = (cwd.to_owned(), program.to_owned());
-            let (branch, root) = (branch.map(str::to_owned), self.worktrees.clone());
-            let (pane, folder) = on_core(move || match branch {
-                Some(branch) => {
-                    core.open_worktree_chat(agent, &program, &cwd, &branch, root.as_deref())
-                }
-                // Sheprd keeps a workspace for it, in this folder.
-                None => core
-                    .open_chat(agent, &program, &cwd, Some(core::Place::New(&cwd)))
-                    .map(|pane| (pane, cwd)),
-            })
-            .await?;
-            // Listed apart until Sheprd keeps its workspace.
-            return Ok(CreatedWorkspace {
-                workspace: core::new_workspace_id(&folder),
-                pane,
-            });
-        }
-        let opened = self
-            .call_in(
-                session,
-                ApiMethod::WorkspaceCreate,
-                json!({"cwd": cwd, "focus": false}),
-            )
-            .await?;
-        let workspace = opened["workspace"]["workspace_id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or(Error::Response)?
-            .to_owned();
-        let Some(branch) = branch else {
-            let response = self
-                .call(
-                    ApiMethod::TabCreate,
-                    tab_params(&workspace, cwd, agent, program),
-                )
-                .await?;
-            let (_, pane) = created_tab(&response).ok_or(Error::Response)?;
-            self.run_line(&pane, &command_line(agent)).await?;
-            return Ok(CreatedWorkspace { workspace, pane });
-        };
-        let created = self
-            .call(
-                ApiMethod::WorktreeCreate,
-                json!({"workspace_id": workspace, "branch": branch, "focus": false}),
-            )
-            .await?;
-        let pane = created["root_pane"]["pane_id"]
-            .as_str()
-            .ok_or(Error::Response)?
-            .to_owned();
-        let worktree = created["workspace"]["workspace_id"]
-            .as_str()
-            .ok_or(Error::Response)?
-            .to_owned();
-        // The worktree's first pane is a shell in its folder; the program
-        // path rides in this line because the pane was not made with it.
-        self.run_line(&pane, &direct_command_line(program, agent))
-            .await?;
-        Ok(CreatedWorkspace {
-            workspace: worktree,
-            pane,
-        })
     }
 
     /// Types `line` and Enter into `pane`, as Sheprd starts a chat.
@@ -537,6 +462,28 @@ impl Hub {
             }
             result => result,
         }
+    }
+
+    /// A terminal pane's visible screen as text, for its row's preview. A
+    /// Herdr 2 pane is read by its core, so these reads never hold a screen
+    /// a phone needs to open a terminal; any other goes to `pane.read`.
+    pub(crate) async fn screen_text(&self, pane: &str) -> Result<String> {
+        let params = json!({"pane_id": pane, "source": "visible", "format": "ansi"});
+        if core::owns(&params) {
+            if !self.layout().connected {
+                return Err(Error::NotConnected);
+            }
+            let core = self.core.clone().ok_or(core::Error::Disconnected)?;
+            let pane = pane.to_owned();
+            return tokio::task::spawn_blocking(move || core.screen_text(&pane))
+                .await
+                .map_err(|_| core::Error::Disconnected)?;
+        }
+        let answer = self.call(ApiMethod::PaneRead, params).await?;
+        Ok(answer["read"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
     }
 
     /// [`Hub::call`] for a request whose ids do not say where it goes, such
@@ -723,7 +670,10 @@ fn program_dirs(
 /// work there joins the workspace Sheprd keeps for it.
 fn place<'a>(workspace: &'a str, folder: &'a str) -> core::Place<'a> {
     if core::is_new_workspace(workspace) {
-        return core::Place::New(folder);
+        return core::Place::New {
+            cwd: folder,
+            title: None,
+        };
     }
     let (session, id) = sessions::split_id(workspace);
     core::Place::Workspace(sheprd_session::Labelled { id, session })
@@ -787,21 +737,23 @@ async fn chat_listed_and_linked(
 /// The line typed into a new chat tab, the same as Sheprd types: the
 /// program comes from the tab's environment, so nothing typed depends on
 /// where it is installed.
-fn command_line(agent: Agent) -> String {
+fn command_line(launcher: &Launcher, agent: Agent) -> String {
+    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
-        format!("& $env:{PROGRAM_ENV} {agent}")
+        format!("& $env:{PROGRAM_ENV} {args}")
     } else {
-        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {agent}'")
+        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {args}'")
     }
 }
 
 /// The line for a pane made without the program in its environment.
-fn direct_command_line(program: &Path, agent: Agent) -> String {
-    let program = program.to_string_lossy();
+fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
+    let program = launcher.program.to_string_lossy();
+    let args = launcher.args(agent).join(" ");
     if cfg!(windows) {
-        format!("& '{}' {agent}", program.replace('\'', "''"))
+        format!("& '{}' {args}", program.replace('\'', "''"))
     } else {
-        format!(" {} {agent}", sheprd_client::shell_quote(&program))
+        format!(" {} {args}", sheprd_client::shell_quote(&program))
     }
 }
 

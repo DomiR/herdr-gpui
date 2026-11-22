@@ -50,7 +50,7 @@ fn linear_waits_out_its_own_interval_while_the_others_sync() {
             source: github(),
         }),
     };
-    worker.snapshot.sources = statuses(&info, worker.linear_source());
+    worker.snapshot.sources = statuses(&info, worker.linear_source(), None);
     worker.snapshot.repo = Some(info);
     worker.linear_fetch = counted;
     let pages = || PAGES.load(Ordering::SeqCst);

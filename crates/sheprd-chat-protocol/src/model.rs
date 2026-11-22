@@ -40,6 +40,9 @@ pub struct Transcript {
     /// come, without asking.
     #[serde(default)]
     pub auto_accept: bool,
+    /// Prompts another agent wrote, oldest first (revision 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub briefs: Vec<crate::Brief>,
     /// How many attached clients watch, not counting the program's own view.
     #[serde(default)]
     pub clients: u32,
@@ -193,6 +196,12 @@ pub enum EntryKind {
         /// carried, each starting with [`ATTACHED`]; the user typed the rest.
         #[serde(default, skip_serializing_if = "is_zero")]
         files: usize,
+        /// What the chat program sent the agent ahead of `text` and leaves
+        /// out of it: Sheprd's note, and on a live prompt the conversation
+        /// a newly chosen agent is handed. Clients show it only when asked,
+        /// to see what the agent was told; ones that predate it skip it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// The agent's answer, streamed in chunks.
     Agent {
@@ -484,6 +493,11 @@ impl Attachment {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// The notice that closes the conversation a continued session brought
+    /// with it, such as a terminal agent's moved into this chat: entries up
+    /// to it came before this chat, and a client may fold them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<EntryId>,
     #[serde(default)]
     pub cwd: Option<String>,
     pub id: String,

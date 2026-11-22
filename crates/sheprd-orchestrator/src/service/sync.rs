@@ -54,7 +54,7 @@ impl Worker {
                 Err(error) => tracing::debug!(%error, "Cannot read the branches"),
             }
         }
-        for (key, supported) in sources(&info, self.linear_source()) {
+        for (key, supported) in sources(&info, self.linear_source(), self.request.token.as_ref()) {
             if key.provider == Provider::Linear && !self.linear_due(linear) {
                 continue;
             }
@@ -70,7 +70,7 @@ impl Worker {
         let Some(info) = self.snapshot.repo.clone() else {
             return;
         };
-        if let Some((key, supported)) = sources(&info, self.linear_source())
+        if let Some((key, supported)) = sources(&info, self.linear_source(), self.request.token.as_ref())
             .into_iter()
             .find(|(key, _)| key.provider == Provider::Linear)
         {

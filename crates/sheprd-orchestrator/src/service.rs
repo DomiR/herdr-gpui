@@ -511,12 +511,15 @@ impl Worker {
         let Some((owner, repo)) = remote.source.repository.split_once('/') else {
             return;
         };
+        let Some(token) = token.for_host(&remote.source.host, owner) else {
+            return;
+        };
         let cancelled = self.cancelled.clone();
         let result = sheprd_github::pull_request::by_number(
             owner,
             repo,
             number,
-            token.for_owner(owner),
+            token,
             || cancelled.load(Ordering::Relaxed),
             &mut self.cooldown,
         );
@@ -693,7 +696,7 @@ impl Worker {
         }
         let store = Store::open(&path)?;
         self.snapshot.access = Some(store.access());
-        self.snapshot.sources = statuses(&info, self.linear_source());
+        self.snapshot.sources = statuses(&info, self.linear_source(), self.request.token.as_ref());
         self.site = Some(Site {
             host: host.clone(),
             target: self.request.target.clone(),
@@ -758,7 +761,7 @@ impl Worker {
             return;
         };
         if recognize(&mut info, cli) {
-            self.snapshot.sources = statuses(&info, self.linear_source());
+            self.snapshot.sources = statuses(&info, self.linear_source(), self.request.token.as_ref());
             self.snapshot.repo = Some(info);
         }
     }

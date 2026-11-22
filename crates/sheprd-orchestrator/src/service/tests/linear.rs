@@ -65,7 +65,7 @@ pub(super) fn worker(dir: &std::path::Path) -> Worker {
         beads_root: None,
         remote: None,
     };
-    worker.snapshot.sources = sources(&info, worker.linear_source())
+    worker.snapshot.sources = sources(&info, worker.linear_source(), None)
         .into_iter()
         .map(|(key, _)| SourceStatus {
             key,

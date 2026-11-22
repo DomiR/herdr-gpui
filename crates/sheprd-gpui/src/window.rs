@@ -112,6 +112,7 @@ pub(crate) use server_keys::ActiveServerKeymap;
 pub(crate) struct SheprdWindow {
     // keep-sorted start
     pub(crate) _activation: Subscription,
+    pub(crate) _agent_favorites: Subscription,
     pub(crate) _appearance: Subscription,
     pub(crate) _browser_tabs: Subscription,
     pub(crate) _device_tags: Subscription,
@@ -131,6 +132,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) active: bool,
     /// The activity bar's panel and filter.
     pub(crate) activity: sidebar::Activity,
+    /// Every device's favorite agents, as their daemons last answered.
+    pub(crate) agent_favorites: std::sync::Arc<crate::agent_favorites::Sets>,
     /// The coordinator group the agents panel is narrowed to, by name: a
     /// group outlives its coordinator's pane. None lists every group.
     pub(crate) agent_group: Option<String>,
@@ -161,6 +164,9 @@ pub(crate) struct SheprdWindow {
     /// Native views of the `herdr-acp` chats in this daemon's panes.
     /// The rail beside an agent chat, shared by every chat in the window.
     pub(crate) chat_rail_width: crate::panel_resize::PanelWidth,
+    /// Where the chats on screen laid out their entries, for a host's
+    /// ruler of their turns.
+    pub(crate) chat_turns: crate::chat::turns::Spots,
     pub(crate) chats: crate::chat::Chats,
     /// Snapshots of checkouts taken at agent turns, and the dialog listing them.
     pub(crate) checkpoints: crate::checkpoint::Checkpoints,
@@ -194,6 +200,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
     pub(crate) deliveries: crate::agent_notes::Deliveries,
+    /// Whether the details pane a hosting layout draws beside the main view
+    /// is open; its toggle ends the title bar while hosted.
+    pub(crate) details_visible: bool,
     /// A press on a device's header that may lift it for reordering.
     pub(crate) device_drag: Option<sidebar::DeviceDrag>,
     /// The devices the sidebar lists.
@@ -238,6 +247,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) flash: Option<(Flash, std::time::Instant)>,
     pub(crate) flash_motion: flash::Motion,
     pub(crate) focus: FocusHandle,
+    /// The workspace in front and the row that takes its place when it is
+    /// removed; see `sidebar::front_watch`.
+    pub(crate) front_watch: sidebar::FrontWatch,
     pub(crate) git: git::Git,
     /// Where the titlebar's Git button last painted. The window owns it so a
     /// shortcut and a click open the Git menu at the same place.
@@ -459,6 +471,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) tickets: crate::browser::TicketsPage,
     /// Last title pushed to the OS, so the window is renamed only when it changes.
     pub(crate) title: String,
+    /// The width of the title bar's end (`titlebar_end`) as a host's
+    /// `titlebar` region last drew it, which the rightmost strip leaves free.
+    pub(crate) titlebar_width: f32,
     /// Toasts sliding in and out of their corners.
     pub(crate) toast_motion: toasts::motion::ToastMotion,
     pub(crate) toasts_hidden: bool,
@@ -779,6 +794,7 @@ impl SheprdWindow {
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);
         self.update_merged_cleanup(window, cx);
+        self.follow_removed_front(cx);
         if self.update_git() {
             cx.notify();
         }

@@ -8,10 +8,12 @@ mod chat;
 mod cloud;
 mod doc;
 mod events;
+mod fleet;
 mod hosts;
 mod link_make;
 mod links;
 mod mods;
+mod relay;
 mod remote;
 mod settings;
 mod tabs;
@@ -261,7 +263,11 @@ pub(super) fn in_free_window(
                 "A dialog is open in the window; close it first",
             );
         }
-        act(view, window, cx)
+        let response = act(view, window, cx);
+        if view.menu.page.is_some() && !matches!(response, Response::Error { .. }) {
+            relay::announce(view, caller, cx);
+        }
+        response
     })
 }
 
@@ -290,6 +296,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Remote(call) => call.caller.window,
         Request::Mod(call) => call.caller.window,
         Request::Doc(call) => call.caller.window,
+        Request::Fleet(call) => call.caller.window,
     }
 }
 
@@ -304,6 +311,14 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Cloud(_)
             | Request::Remote(_)
             | Request::Doc(_)
+            | Request::Fleet(_)
+            | Request::Chat(super::protocol::Call {
+                op: super::protocol::chat::ChatOp::New {
+                    prompt: Some(_),
+                    ..
+                },
+                ..
+            })
     );
     if let Some(id) = named_window(&incoming.request)
         && !main_windows(cx)
@@ -311,6 +326,14 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             .any(|handle| handle.window_id().as_u64() == id)
     {
         incoming.respond(not_found(format!("Sheprd has no window {id}")));
+        return;
+    }
+    if let Some(refusal) = incoming
+        .request
+        .via()
+        .and_then(|via| relay::refusal(via, cx))
+    {
+        incoming.respond(refusal);
         return;
     }
     if may_park && state.watches.full() {
@@ -337,9 +360,10 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Events(call) => events::serve(call, incoming, &mut state.watches, cx),
         Request::Link(call) => incoming.respond(links::serve(call, cx)),
         Request::LinkMake(call) => incoming.respond(link_make::serve(call, cx)),
-        Request::Chat(call) => incoming.respond(chat::serve(call, cx)),
+        Request::Chat(call) => chat::serve_parked(call, incoming, &mut state.watches, cx),
         Request::Cloud(call) => cloud::serve(call, incoming, &mut state.watches, cx),
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
+        Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),
         Request::Doc(call) => doc::serve(call, incoming, &mut state.watches, cx),
     }

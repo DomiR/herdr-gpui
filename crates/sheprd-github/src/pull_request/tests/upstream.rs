@@ -1,8 +1,17 @@
 use super::*;
 
+/// The repository the branches' pull requests are opened against.
+fn base() -> crate::Repo {
+    crate::Repo {
+        server: crate::Server::GitHub,
+        owner: "example".into(),
+        name: "project".into(),
+    }
+}
+
 #[test]
 fn upstream_matches_renamed_fork_branch_and_rejects_unrelated_heads() {
-    let head = super::super::fetch::upstream_head("pr/138", ("example", "project"), |key| {
+    let head = super::super::fetch::upstream_head("pr/138", &base(), |key| {
         Ok(match key {
             "branch.pr/138.remote" => Some("contributor".into()),
             "branch.pr/138.merge" => Some("refs/heads/feat/inline-ime-preedit".into()),
@@ -22,6 +31,7 @@ fn upstream_matches_renamed_fork_branch_and_rejects_unrelated_heads() {
     let parse = |nodes| {
         parse_graphql(
             graphql(nodes),
+            &crate::Server::GitHub,
             "example",
             "project",
             &head.branch,
@@ -52,14 +62,21 @@ fn upstream_matches_renamed_fork_branch_and_rejects_unrelated_heads() {
     truncated["data"]["repository"]["pullRequests"]["pageInfo"] =
         serde_json::json!({"hasNextPage":true});
     assert!(matches!(
-        parse_graphql(truncated, "example", "project", &head.branch, Some(&head)),
+        parse_graphql(
+            truncated,
+            &crate::Server::GitHub,
+            "example",
+            "project",
+            &head.branch,
+            Some(&head)
+        ),
         Err(Error::PullRequest(crate::pull_request::Error::Ambiguous))
     ));
 }
 
 #[test]
 fn no_upstream_preserves_origin_owner_and_local_branch_matching() {
-    let head = super::super::fetch::upstream_head("feature", ("example", "project"), |_| Ok(None))
+    let head = super::super::fetch::upstream_head("feature", &base(), |_| Ok(None))
         .unwrap();
     assert!(head.is_none());
     let graphql =
@@ -67,6 +84,7 @@ fn no_upstream_preserves_origin_owner_and_local_branch_matching() {
     assert!(
         parse_graphql(
             graphql(response()),
+            &crate::Server::GitHub,
             "example",
             "project",
             "feature",
@@ -78,11 +96,25 @@ fn no_upstream_preserves_origin_owner_and_local_branch_matching() {
     let mut fork = response();
     fork[0]["headRepositoryOwner"] = serde_json::json!({"login":"stranger"});
     assert!(matches!(
-        parse_graphql(graphql(fork), "example", "project", "feature", None),
+        parse_graphql(
+            graphql(fork),
+            &crate::Server::GitHub,
+            "example",
+            "project",
+            "feature",
+            None
+        ),
         Err(Error::PullRequest(crate::pull_request::Error::Identity))
     ));
     assert!(matches!(
-        parse_graphql(graphql(response()), "example", "project", "pr/138", None),
+        parse_graphql(
+            graphql(response()),
+            &crate::Server::GitHub,
+            "example",
+            "project",
+            "pr/138",
+            None
+        ),
         Err(Error::PullRequest(crate::pull_request::Error::Identity))
     ));
 }
@@ -91,7 +123,7 @@ fn no_upstream_preserves_origin_owner_and_local_branch_matching() {
 fn unsupported_upstream_and_config_errors_do_not_fall_back() {
     for merge in ["refs/heads/feature", "refs/pull/138/head"] {
         assert!(
-            super::super::fetch::upstream_head("feature", ("example", "project"), |key| Ok(Some(
+            super::super::fetch::upstream_head("feature", &base(), |key| Ok(Some(
                 match key {
                     "branch.feature.remote" => "fork",
                     "branch.feature.merge" => merge,
@@ -104,7 +136,7 @@ fn unsupported_upstream_and_config_errors_do_not_fall_back() {
         );
     }
     assert!(matches!(
-        super::super::fetch::upstream_head("feature", ("example", "project"), |_| Err(
+        super::super::fetch::upstream_head("feature", &base(), |_| Err(
             crate::pull_request::Error::Cancelled.into()
         )),
         Err(Error::PullRequest(crate::pull_request::Error::Cancelled))
@@ -127,7 +159,7 @@ fn a_branch_tracking_the_base_repositorys_dev_is_looked_up_by_its_own_name() {
         }
     };
     let head =
-        super::super::fetch::upstream_head("feature/ap-916", ("example", "project"), config(None))
+        super::super::fetch::upstream_head("feature/ap-916", &base(), config(None))
             .unwrap()
             .unwrap();
     assert_eq!(head.branch, "feature/ap-916");
@@ -138,7 +170,7 @@ fn a_branch_tracking_the_base_repositorys_dev_is_looked_up_by_its_own_name() {
     // Pushing to the upstream makes it the pull request's head again.
     let head = super::super::fetch::upstream_head(
         "feature/ap-916",
-        ("example", "project"),
+        &base(),
         config(Some("upstream")),
     )
     .unwrap()

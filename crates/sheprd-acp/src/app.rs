@@ -194,6 +194,28 @@ fn stop_later(process: process::AgentProcess) -> Option<thread::JoinHandle<()>> 
     }
 }
 
+/// The settings the client that started this chat copied from another,
+/// for `harness` when it is the agent they were read from. A continued
+/// session keeps its own; a value that cannot be read says so in the chat.
+fn carried_settings(
+    harness: Option<crate::agents::Agent>,
+    continues: bool,
+    notices: &mut Vec<(NoticeLevel, String)>,
+) -> Option<sheprd_chat_protocol::Settings> {
+    let text = std::env::var(sheprd_chat_protocol::SETTINGS_ENV).ok()?;
+    let harness = harness.filter(|_| !continues)?;
+    match sheprd_chat_protocol::Settings::decode(&text) {
+        Ok(settings) => Some(settings).filter(|settings| settings.is_for(harness)),
+        Err(error) => {
+            notices.push((
+                NoticeLevel::Warning,
+                format!("This chat starts with its agent's own settings: {error}"),
+            ));
+            None
+        }
+    }
+}
+
 /// Whether the chat reaches a built-in agent through its ACP adapter.
 fn adapter(options: &Options) -> bool {
     options.adapter || std::env::var_os(ADAPTER_VARIABLE).is_some_and(|value| value == "1")
@@ -358,6 +380,20 @@ pub(crate) fn run_owned(
         }
         None => crate::context::Prompts::default(),
     };
+    // The brief is read, and its file removed, before anything can fail to
+    // start; one that cannot be read says so in the chat.
+    let brief = options.brief_file.as_deref().and_then(|path| {
+        crate::briefs::take(path, options.brief_from)
+            .map_err(|error| {
+                notices.push((
+                    NoticeLevel::Warning,
+                    format!("The brief this chat was started with was not sent: {error}"),
+                ));
+            })
+            .ok()
+    });
+    let settings_dir = crate::known::dir();
+    let settings = carried_settings(harness, options.load.is_some(), &mut notices);
     let config = Config {
         agent: agent.display,
         choices: harness.filter(|_| options.choose).map(choices),
@@ -365,12 +401,17 @@ pub(crate) fn run_owned(
         exit_with_agent: options.headless,
         harness,
         history,
+        known: settings_dir
+            .as_deref()
+            .map(crate::known::load)
+            .unwrap_or_default(),
         listens,
         load: options.load,
         login_hint: agent.login_hint,
         pane: target.map(|target| target.pane),
         prompts,
         require_load: options.require_load,
+        settings,
         sheprd: crate::context::sheprd_executable(),
     };
     let launcher = inputs.clone();
@@ -406,11 +447,27 @@ pub(crate) fn run_owned(
                         report.prompt(prompt);
                     }
                 }
+                Update::Settings(agent, settings) => {
+                    if let Some(dir) = &settings_dir
+                        && let Err(error) = crate::known::save(dir, agent, &settings)
+                    {
+                        eprintln!(
+                            "sheprd-acp: could not keep {}'s settings: {error:#}",
+                            agent.name()
+                        );
+                    }
+                }
             });
+            if let Some(dir) = crate::briefs::dir() {
+                session.keep_briefs(dir);
+            }
             for (level, text) in notices {
                 session.notice(level, text);
             }
             session.start();
+            if let Some(brief) = brief {
+                session.brief(brief);
+            }
             let mut current = Some(first.process);
             let mut stopping = Vec::new();
             for input in receiver {

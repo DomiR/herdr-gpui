@@ -5,6 +5,7 @@ use super::{
     Access, Item, Provider, RepoInfo, Result, SourceKey, SourceStatus, SyncState, Worker, azure,
     gitlab,
 };
+use sheprd_github::{Server, Tokens};
 use std::collections::{HashMap, HashSet};
 
 impl SyncState {
@@ -80,8 +81,12 @@ pub(super) fn keep_current_beads(items: &mut Vec<Item>, info: Option<&RepoInfo>)
 
 /// Each source of `info`, and Linear's keyed by `linear` as its workspace,
 /// syncing when this build can read it.
-pub(super) fn statuses(info: &RepoInfo, linear: Option<&str>) -> Vec<SourceStatus> {
-    sources(info, linear)
+pub(super) fn statuses(
+    info: &RepoInfo,
+    linear: Option<&str>,
+    tokens: Option<&Tokens>,
+) -> Vec<SourceStatus> {
+    sources(info, linear, tokens)
         .into_iter()
         .map(|(key, supported)| SourceStatus {
             key,
@@ -94,13 +99,23 @@ pub(super) fn statuses(info: &RepoInfo, linear: Option<&str>) -> Vec<SourceStatu
         .collect()
 }
 
-/// The sources a repository has, and whether this build can read each:
-/// Linear's, keyed by `linear` as its workspace, when the view lists it.
-pub fn sources(info: &RepoInfo, linear: Option<&str>) -> Vec<(SourceKey, bool)> {
+/// The sources a repository has, and whether this build can read each: a
+/// GitHub source on GitHub.com, or on an Enterprise Server one of `tokens`
+/// signed in to, and Linear's, keyed by `linear` as its workspace, when the
+/// view lists it.
+pub fn sources(
+    info: &RepoInfo,
+    linear: Option<&str>,
+    tokens: Option<&Tokens>,
+) -> Vec<(SourceKey, bool)> {
     let remote = info.remote.as_ref().map(|remote| {
         let supported = match remote.source.provider {
             Provider::Azure => true,
-            Provider::Github => remote.source.host == "github.com",
+            Provider::Github => match Server::of_host(&remote.source.host) {
+                Some(Server::GitHub) => true,
+                Some(server) => tokens.is_some_and(|tokens| tokens.serves(&server)),
+                None => false,
+            },
             Provider::Gitlab => true,
             Provider::Beads | Provider::Linear => false,
         };

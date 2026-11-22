@@ -108,6 +108,9 @@ public struct Home: Codable, Hashable, Sendable {
         /// Commits on its branch that no pull request carries yet; older
         /// computers leave it out.
         public var unopenedCommits: Int?
+        /// Its checkout has uncommitted changes, untracked files included,
+        /// as the desktop marks it with a pencil; older computers leave it out.
+        public var uncommitted: Bool? = nil
         public var chats: [ChatRow]
         public var terminals: [TerminalRow]
         /// The GitHub repository and branch its pull request would be on,
@@ -122,6 +125,7 @@ public struct Home: Codable, Hashable, Sendable {
             case id, label, branch, cwd, worktree, session, chats, terminals, github
             case pullRequest = "pull_request"
             case unopenedCommits = "unopened_commits"
+            case uncommitted
         }
     }
 
@@ -153,7 +157,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         /// What the badge says, before a theme colors it.
         public enum Tone: String, Codable, Hashable, Sendable {
-            case attention, held, merged, ready, waiting, other
+            case attention, held, merged, queued, ready, waiting, other
 
             public init(from decoder: Decoder) throws {
                 self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
@@ -168,6 +172,9 @@ public struct Home: Codable, Hashable, Sendable {
         /// Herdr's name for the agent, such as `claude`.
         public var agent: String?
         public var status: AgentStatus
+        /// Starred on some device; lists show it first. Older computers
+        /// leave it out, and so does an unstarred chat.
+        public var favorite: Bool? = nil
         /// Absent until the daemon has linked the chat.
         public var summary: Summary?
 
@@ -300,12 +307,19 @@ public struct Home: Codable, Hashable, Sendable {
             /// When the computer saw it last change state; unknown until
             /// it does, and from older computers.
             public var changedMs: UInt64?
+            /// What it last said, read off its screen: its latest
+            /// paragraph, one item to a line. Absent until read, and from
+            /// older computers.
+            public var preview: String?
             /// Whether its conversation opens as a read-only chat on its
             /// pane, beside the terminal; older computers leave it out.
             public var transcript: Bool?
+            /// Its pane was starred on some device; absent when not, and
+            /// from older computers.
+            public var favorite: Bool? = nil
 
             enum CodingKeys: String, CodingKey {
-                case name, status, pane, title, transcript
+                case name, status, pane, title, preview, transcript, favorite
                 case changedMs = "changed_ms"
             }
 

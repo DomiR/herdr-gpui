@@ -13,6 +13,8 @@ struct ChatScreen: View {
     let title: String
     @State private var store: ChatStore?
     @State private var showingSession = false
+    @State private var showingPanel = false
+    @State private var panelDetent = PresentationDetent.medium
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dismiss) private var dismiss
     @Environment(\.offersWorkspace) private var offersWorkspace
@@ -65,7 +67,9 @@ struct ChatScreen: View {
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
         .toolbar {
-            if offersWorkspace, let workspace = item?.workspace {
+            // A terminal agent's conversation has no chat item; its tab's
+            // workspace is the same place, on the same computer.
+            if offersWorkspace, let workspace = item?.workspace ?? terminal?.workspace {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { model.pendingWorkspace = WorkspaceKey(device: key.device, workspace: workspace.id) } label: {
                         Image(systemName: "square.stack.3d.up")
@@ -100,6 +104,13 @@ struct ChatScreen: View {
                         .accessibilityLabel("Open the terminal")
                 }
             }
+            // The desktop rail's sections: sub-agents, shells, the plan,
+            // changed files, and pull requests, once the agent reports any.
+            if let transcript = store?.transcript, transcript.hasActivityPanel {
+                ToolbarItem(placement: .topBarTrailing) {
+                    AgentPanelButton(transcript: transcript) { showingPanel = true }
+                }
+            }
             if let usage = store?.transcript?.usage {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingSession = true } label: { ContextRing(percent: usage.percent) }
@@ -115,10 +126,23 @@ struct ChatScreen: View {
                 .presentationDetents([.medium, .large])
             }
         }
+        .sheet(isPresented: $showingPanel) {
+            if let store {
+                AgentPanel(key: key, store: store)
+                    .presentationDetents([.medium, .large], selection: $panelDetent)
+                    .presentationBackground(Color(.systemGroupedBackground))
+            }
+        }
         .onAppear {
             #if DEBUG
             if key == .sample {
                 store = ChatStore(key: key, sample: .sample)
+                if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+                return
+            }
+            if key == .activitySample {
+                store = ChatStore(key: key, sample: .activitySample)
+                openPanelForLaunchArgument()
                 return
             }
             if key == .effectsSample {
@@ -139,12 +163,23 @@ struct ChatScreen: View {
             #if DEBUG
             // The simulator loop's `-session YES` opens the session sheet.
             if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+            // `-agentPanel YES` opens the activity panel, `-agentPanel large`
+            // at full height.
+            openPanelForLaunchArgument()
             #endif
         }
         .onDisappear {
             if let store { model.fleet.closeChat(store) }
         }
     }
+
+    #if DEBUG
+    private func openPanelForLaunchArgument() {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: "agentPanel") == "large" { panelDetent = .large }
+        if defaults.bool(forKey: "agentPanel") || defaults.string(forKey: "agentPanel") == "large" { showingPanel = true }
+    }
+    #endif
 
     /// "Opus 5.5 · High · Bypass permissions", from the session's settings.
     private func sessionLine(_ transcript: Transcript) -> String {
@@ -205,7 +240,12 @@ private struct ChatDocument: View {
         let tools: [Tool] = (turns.last ?? []).compactMap { entry in
             if case let .tool(tool) = entry.kind { tool } else { nil }
         }
-        let prompt: String? = if case let .user(text, _) = turns.last?.first?.kind { text } else { nil }
+        let prompt: String? = if case let .user(text, _) = turns.last?.first?.kind {
+            // A brief pins its goal alone, not a screenful.
+            if let id = turns.last?.first?.id, transcript.brief(id) != nil { BriefOutline(text).goal } else { PastedEnvelope.unwrap(text) }
+        } else {
+            nil
+        }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 let hidden = max(turns.count - shownTurns, 0)
@@ -225,7 +265,11 @@ private struct ChatDocument: View {
                 ForEach(Array(turns.enumerated().dropFirst(hidden)), id: \.element.first?.id) { index, turn in
                     if index > hidden { Divider().padding(.vertical, 8) }
                     // Only the latest turn's prompt pins once scrolled past.
-                    ChatTurn(entries: turn, promptAbove: index == turns.count - 1 ? $promptAbove : nil)
+                    ChatTurn(
+                        entries: turn,
+                        promptAbove: index == turns.count - 1 ? $promptAbove : nil,
+                        brief: turn.first.flatMap { transcript.brief($0.id) }
+                    )
                 }
                 if !transcript.queued.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -270,6 +314,7 @@ private struct ChatDocument: View {
         .scrollDismissesKeyboard(.interactively)
         .coordinateSpace(.named(ChatEffectsModel.space))
         .environment(\.chatEffects, store.effects)
+        .modifier(WizzShake(since: store.effects.ledger.playing(at: .now).flatMap { $0.effect == .wizz ? $0.since : nil }))
         // A screen effect plays over the chat alone, never the composer,
         // and takes no touches.
         .overlay {

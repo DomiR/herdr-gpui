@@ -248,101 +248,120 @@ impl OrchestratorView {
                 .any(|repo| repo.key == *key && repo.outside_git())
         });
         let hidden = self.hiding().then_some(&self.hidden_statuses);
+        let open = self.detail.as_ref().map(|detail| &detail.key);
+        if self.revealed.as_ref() != open || self.tab != Tab::PullRequests {
+            self.revealed = None;
+        }
+        let revealed = self.revealed.as_deref();
         for (index, repo) in self.repos.iter_mut().enumerate() {
-            let found = crate::orchestrator::naming::found_runs(
-                &repo.snapshot.items,
-                &repo.recorded_runs,
-                &self.live_branches,
-                &repo.snapshot.branches,
-                &self.live,
-            );
-            repo.snapshot.runs = if found.is_empty() {
-                repo.recorded_runs.clone()
+        let found = crate::orchestrator::naming::found_runs(
+            &repo.snapshot.items,
+            &repo.recorded_runs,
+            &self.live_branches,
+            &repo.snapshot.branches,
+            &self.live,
+        );
+        repo.snapshot.runs = if found.is_empty() {
+            repo.recorded_runs.clone()
+        } else {
+            Arc::new(repo.recorded_runs.iter().cloned().chain(found).collect())
+        };
+        repo.stand_ins = stand_ins(&repo.snapshot);
+        let items = &repo.snapshot.items;
+        let runs = Runs::new(&repo.snapshot.runs, &repo.snapshot.sessions, &self.live);
+        let mut issues = rows::issue_rows(
+            items,
+            &runs,
+            &self.query,
+            self.filters,
+            self.sort,
+            &self.collapsed,
+        );
+        // Azure DevOps names two people alike as easily as not: its
+        // Mine matches by the identity id the worker read, not by name.
+        let by_identity = repo.reads_azure();
+        let mut pulls = rows::pull_request_rows(
+            items,
+            &runs,
+            &self.query,
+            if by_identity {
+                self.filters.without_yours()
             } else {
-                Arc::new(repo.recorded_runs.iter().cloned().chain(found).collect())
-            };
-            repo.stand_ins = stand_ins(&repo.snapshot);
-            let items = &repo.snapshot.items;
-            let runs = Runs::new(&repo.snapshot.runs, &repo.snapshot.sessions, &self.live);
-            let mut issues = rows::issue_rows(
+                self.filters
+            },
+            (repo.reading_login(), &repo.snapshot.pr_status),
+            self.sort,
+        );
+        if let Some(status) = &self.status {
+            issues.retain(|row| {
+                board::status_of(&items[row.item]).is_some_and(|has| &has.name == status)
+            });
+        }
+        if by_identity {
+            let (login, statuses) = (repo.reading_login(), &repo.snapshot.pr_status);
+            let authored = &repo.snapshot.authored;
+            let yours = self.filters.yours();
+            pulls.retain(|row| {
+                let item = &items[row.item];
+                let opened = authored.contains(&item.key.canonical());
+                yours.holds(opened, rows::status_of(item, statuses), login)
+            });
+        }
+        if let Some(key) = revealed
+            && let Some(at) = items
+                .iter()
+                .position(|item| item.pull_request.is_some() && item.key.canonical() == key)
+            && !pulls.iter().any(|row| row.item == at)
+        {
+            pulls.push(ItemRow {
+                repo: 0,
+                item: at,
+                depth: 0,
+                children: None,
+                run: runs.latest().get(key).copied(),
+            });
+        }
+        let mut tasks = if self.tab == Tab::Tasks {
+            rows::task_rows(
                 items,
                 &runs,
                 &self.query,
                 self.filters,
                 self.sort,
                 &self.collapsed,
-            );
-            // Azure DevOps names two people alike as easily as not: its
-            // Mine matches by the identity id the worker read, not by name.
-            let by_identity = repo.reads_azure();
-            let mut pulls = rows::pull_request_rows(
-                items,
-                &runs,
-                &self.query,
-                if by_identity {
-                    self.filters.without_yours()
-                } else {
-                    self.filters
-                },
-                (repo.reading_login(), &repo.snapshot.pr_status),
-                self.sort,
-            );
-            if let Some(status) = &self.status {
-                issues.retain(|row| {
-                    board::status_of(&items[row.item]).is_some_and(|has| &has.name == status)
-                });
+                &self.task_filters,
+            )
+        } else {
+            Vec::new()
+        };
+        if let Some(label) = &self.label {
+            for rows in [&mut issues, &mut tasks] {
+                rows.retain(|row| items[row.item].labels.iter().any(|has| has == label));
             }
-            if by_identity {
-                let (login, statuses) = (repo.reading_login(), &repo.snapshot.pr_status);
-                let authored = &repo.snapshot.authored;
-                let yours = self.filters.yours();
-                pulls.retain(|row| {
-                    let item = &items[row.item];
-                    let opened = authored.contains(&item.key.canonical());
-                    yours.holds(opened, rows::status_of(item, statuses), login)
-                });
-            }
-            let mut tasks = if self.tab == Tab::Tasks {
-                rows::task_rows(
-                    items,
-                    &runs,
-                    &self.query,
-                    self.filters,
-                    self.sort,
-                    &self.collapsed,
-                    &self.task_filters,
-                )
-            } else {
-                Vec::new()
-            };
-            if let Some(label) = &self.label {
-                for rows in [&mut issues, &mut tasks] {
-                    rows.retain(|row| items[row.item].labels.iter().any(|has| has == label));
-                }
-            }
-            let mut narrowed = self.status.is_some() || self.label.is_some();
-            if let Some(hidden) = hidden {
-                let before = issues.len();
-                issues.retain(|row| {
-                    board::status_of(&items[row.item])
-                        .is_none_or(|status| !hidden.contains(&status.name))
-                });
-                narrowed |= issues.len() != before;
-            }
-            if narrowed {
-                // A child kept without its parent stands on its own.
-                for row in issues.iter_mut().chain(&mut tasks) {
-                    row.depth = 0;
-                    row.children = None;
-                }
-            }
-            for row in issues.iter_mut().chain(&mut pulls).chain(&mut tasks) {
-                row.repo = index;
-            }
-            repo.issue_rows = issues;
-            repo.pull_request_rows = pulls;
-            repo.task_rows = tasks;
         }
+        let mut narrowed = self.status.is_some() || self.label.is_some();
+        if let Some(hidden) = hidden {
+            let before = issues.len();
+            issues.retain(|row| {
+                board::status_of(&items[row.item])
+                    .is_none_or(|status| !hidden.contains(&status.name))
+            });
+            narrowed |= issues.len() != before;
+        }
+        if narrowed {
+            // A child kept without its parent stands on its own.
+            for row in issues.iter_mut().chain(&mut tasks) {
+                row.depth = 0;
+                row.children = None;
+            }
+        }
+        for row in issues.iter_mut().chain(&mut pulls).chain(&mut tasks) {
+            row.repo = index;
+        }
+        repo.issue_rows = issues;
+        repo.pull_request_rows = pulls;
+        repo.task_rows = tasks;
+    }
         // The backends and projects picked narrow what every repository
         // lists, then all of it is one list.
         // A project picked never hides Linear's issues, which one
@@ -362,7 +381,7 @@ impl OrchestratorView {
         let author = |row: &ItemRow| {
             self.tab != Tab::PullRequests || creators::picked(&self.authors, self.row_item(row))
         };
-        let lists: Vec<Vec<ItemRow>> = self
+        let mut lists: Vec<Vec<ItemRow>> = self
             .repos
             .iter()
             .map(|repo| {
@@ -385,6 +404,22 @@ impl OrchestratorView {
                 kept
             })
             .collect();
+        // The revealed pull request, when the pills hide it from every
+        // checkout, comes from the first listing it. One a picked checkout
+        // lists stays that checkout's row, which its open page reads.
+        let is_revealed =
+            |row: &ItemRow| revealed == Some(self.row_item(row).key.canonical().as_str());
+        if revealed.is_some()
+            && !lists.iter().flatten().any(is_revealed)
+            && let Some(row) = self
+                .repos
+                .iter()
+                .flat_map(|repo| &repo.pull_request_rows)
+                .find(|row| is_revealed(row))
+            && let Some(list) = lists.get_mut(row.repo)
+        {
+            list.push(*row);
+        }
         let merged = rows::merge(lists, |row| self.row_item(row), self.sort);
         let (merged, holders) = rows::dedupe(merged, |row| self.row_item(row).key.canonical());
         self.holders = holders;
@@ -429,6 +464,17 @@ impl OrchestratorView {
         self.number_chars = number_chars;
         self.lines = lines;
         self.revision += 1;
+        // A pill picked since may show the revealed pull request from
+        // another checkout: its open page follows its row, and loads the
+        // pull request there.
+        if let Some(key) = self.revealed.clone() {
+            let before = self.active;
+            self.activate(&key);
+            if self.active != before {
+                self.reload_pull_request();
+                self.follow_pull_request();
+            }
+        }
         if self.selected.is_none() || !self.selection_listed() {
             self.selected = self.keys().into_iter().next();
         }

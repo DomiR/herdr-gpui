@@ -8,9 +8,12 @@ mod browser;
 mod chat;
 mod doc;
 mod exec;
+mod fleet;
 mod hosts;
 mod link;
 mod machine_agent;
+#[cfg(feature = "mcp")]
+mod mcp;
 mod memory;
 mod mods;
 mod remote;
@@ -28,13 +31,16 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{ChatCommand, ChatPrCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use doc::{Change, DocCommand, Text};
 pub use exec::ExecCommand;
+pub use fleet::FleetCommand;
 pub use hosts::{
     AutomationCommand, CloudCommand, HostCommand, PortsCommand, PrCommand, SecurityCommand,
 };
 pub use link::LinkCommand;
+#[cfg(feature = "mcp")]
+pub use mcp::{McpClient, McpCommand};
 pub use memory::{MemoryAdd, MemoryCommand};
 pub use mods::ModCommand;
 pub use remote::RemoteCommand;
@@ -83,6 +89,9 @@ pub enum ControlCommand {
     Px0,
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
+    #[cfg(feature = "mcp")]
+    Mcp(McpCommand),
     Worktree(WorktreeCommand),
     /// Every kind of note the user sent this pane: page, review, terminal.
     Feedback {
@@ -114,6 +123,8 @@ pub enum ControlCommand {
     Security(SecurityCommand),
     Automation(AutomationCommand),
     Remote(RemoteCommand),
+    /// The fleet: what the daemon keeps, and Settings > Fleet's questions.
+    Fleet(FleetCommand),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
     Doc(DocCommand),
@@ -204,6 +215,11 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "memory",
         "What agents learned about a repository, shared by its worktrees",
     ),
+    #[cfg(feature = "mcp")]
+    (
+        "mcp",
+        "Serve Sheprd's tools to MCP clients, or print a client's setup",
+    ),
     (
         "worktree",
         "List app-kept worktrees, open their dialogs, or mute notifications",
@@ -249,6 +265,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "remote",
         "Remote control from a phone: status, pairing, and paired devices",
+    ),
+    (
+        "fleet",
+        "Your computers and phones as one fleet: members, hosts, removing",
     ),
     (
         "mod",
@@ -392,6 +412,8 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         }
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        #[cfg(feature = "mcp")]
+        "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
         "feedback" => ControlCommand::Feedback {
             wait: wait_option(args, "--wait")?,
@@ -424,6 +446,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "security" => ControlCommand::Security(hosts::security(args)?),
         "automation" => ControlCommand::Automation(hosts::automation(args)?),
         "remote" => ControlCommand::Remote(remote::remote(args)?),
+        "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
         "doc" => ControlCommand::Doc(doc::command(args)?),
         "search" => {
