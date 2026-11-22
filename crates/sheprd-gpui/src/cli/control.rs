@@ -30,7 +30,7 @@ pub use crate::control::{
 };
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
-pub use browser::{BrowserCommand, Placement};
+pub use browser::{BrowserCommand, Placement, ScriptSource};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use doc::{Change, DocCommand, Text};
 pub use exec::ExecCommand;

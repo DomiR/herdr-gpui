@@ -42,6 +42,13 @@ pub(super) fn serve(
         TabOp::Screenshot { id, path, focus } => {
             page::screenshot(caller, id, path, focus, incoming, watches, cx);
         }
+        TabOp::Eval {
+            id,
+            script,
+            wait_seconds,
+        } => page::eval(caller, id, script, wait_seconds, incoming, watches, cx),
+        TabOp::Logs { id, clear } => page::logs(caller, id, clear, incoming, watches, cx),
+        TabOp::ClearData { id } => page::clear_data(caller, id, incoming, watches, cx),
         TabOp::Zoom { id, change } => incoming.respond(page::zoom(&caller, id, change, cx)),
         TabOp::Code { path, line } => arrive::code(&caller, &path, line, incoming, watches, cx),
         TabOp::Edit { path, line } => arrive::edit(&caller, &path, line, incoming, watches, cx),

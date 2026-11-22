@@ -3,6 +3,7 @@ use control::BrowserCommand;
 
 mod automation;
 mod browser_focus;
+mod browser_eval;
 mod browser_zoom;
 mod chat;
 mod chat_brief;
@@ -147,8 +148,8 @@ fn browser_commands_never_start_the_gui() {
     for (args, expected) in [
         (&["browser"][..], CliError::MissingBrowserCommand),
         (
-            &["browser", "eval"],
-            CliError::UnknownBrowserCommand("eval".into()),
+            &["browser", "evaluate"],
+            CliError::UnknownBrowserCommand("evaluate".into()),
         ),
         (&["browser", "open"], CliError::MissingUrl),
         (
