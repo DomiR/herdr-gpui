@@ -60,7 +60,7 @@ impl OrchestratorView {
         let handled = match (event.keystroke.key.as_str(), &self.detail) {
             // An open stack popover closes before the page it is on.
             ("escape", Some(_)) if self.stack.open.is_some() => {
-                self.stack = super::stack::Popover::default();
+                self.stack = stack::Popover::default();
                 cx.notify();
                 true
             }

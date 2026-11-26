@@ -212,6 +212,7 @@ fn long_wait_classifies_each_family() {
             pane_id: "p".into(),
             daemon_socket: None,
             wait_seconds: 0,
+            via: None,
         })
         .long_wait()
     );
@@ -220,6 +221,7 @@ fn long_wait_classifies_each_family() {
             pane_id: "p".into(),
             daemon_socket: None,
             wait_seconds: 30,
+            via: None,
         })
         .long_wait()
     );

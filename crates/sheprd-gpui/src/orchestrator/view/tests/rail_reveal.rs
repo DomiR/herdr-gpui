@@ -42,7 +42,7 @@ fn opening_a_hidden_pull_request_lists_and_selects_its_row(cx: &mut gpui::TestAp
             // On another list, searching for something else, Mine only.
             view.show_list(Tab::Issues, cx);
             view.query = "nothing like it".into();
-            view.yours.authored = true;
+            view.filters.mine = true;
             view.refresh_rows();
 
             assert!(view.open_pull_request_at(&URL.to_uppercase(), cx));
@@ -93,6 +93,7 @@ fn the_page_reads_the_checkout_the_revealed_row_shows(cx: &mut gpui::TestAppCont
                 checkout: dir.path().join("other").to_string_lossy().into_owned(),
                 workspace_id: "other".into(),
                 token: None,
+                linear: None,
                 data_root: Some(dir.path().join("other-data")),
                 azure_store: Default::default(),
                 gitlab_store: Default::default(),

@@ -78,6 +78,8 @@ macro_rules! relay {
             Request::Settings(call) => $($borrow)+ call.caller.via,
             Request::Events(call) => $($borrow)+ call.caller.via,
             Request::Link(call) => $($borrow)+ call.caller.via,
+            Request::LinkMake(call) => $($borrow)+ call.caller.via,
+            Request::Doc(call) => $($borrow)+ call.caller.via,
             Request::Chat(call) => $($borrow)+ call.caller.via,
             Request::Cloud(call) => $($borrow)+ call.caller.via,
             Request::Remote(call) => $($borrow)+ call.caller.via,

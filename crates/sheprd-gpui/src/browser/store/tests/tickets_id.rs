@@ -18,6 +18,7 @@ fn a_saved_tab_never_takes_the_tickets_pages_id() {
     let bytes = serde_json::to_vec(&Saved {
         tabs,
         workspaces: Vec::new(),
+        synced: Default::default(),
     })
     .unwrap();
     let mut restored = Store::with_tabs(parse(&bytes).unwrap().tabs, None);
