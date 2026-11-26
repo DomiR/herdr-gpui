@@ -210,7 +210,10 @@ fn new_window(
     outbox: &Outbox,
 ) -> wry::NewWindowResponse {
     #[cfg(target_os = "macos")]
-    if let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url)) {
+    if let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url))
+        && !features.opener.webview.isHiddenOrHasHiddenAncestor()
+        && objc2_app_kit::NSApplication::sharedApplication(mtm).isActive()
+    {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
         let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox);
@@ -283,7 +286,8 @@ impl Pages {
         self.drawn.clone()
     }
 
-    /// Where tab `id`'s page drew last, if it is laid out.
+    /// Where tab `id`'s page drew last, if it is laid out: the page
+    /// recording frames its capture by it.
     #[cfg(target_os = "macos")]
     pub(crate) fn drawn_at(&self, id: TabId) -> Option<gpui::Bounds<gpui::Pixels>> {
         self.drawn.borrow().get(&id).copied()
@@ -332,10 +336,12 @@ impl Pages {
         window: &mut Window,
         cx: &mut Context<SheprdWindow>,
     ) -> crate::Result<()> {
-        // A machine's display takes a page's place, without a web view.
+        // A machine's display takes a page's place, without a web view. The
+        // machine runs on this computer, so a tab of another host's
+        // workspace never gets it.
         #[cfg(target_os = "macos")]
         if let Some(Location::Machine { name }) = &tab.location {
-            if self.pages.contains_key(&tab.id) {
+            if !tab.scope.is_local() || self.pages.contains_key(&tab.id) {
                 return Ok(());
             }
             let view = crate::machine::view(name, cx)?;
@@ -369,7 +375,8 @@ impl Pages {
             | Location::Orchestrator { .. }
             | Location::Devices
             | Location::CoreTerminal { .. }
-            | Location::Machine { .. } => None,
+            | Location::Machine { .. }
+            | Location::RemoteMachine { .. } => None,
         };
         // Only a local page, which the agent wrote, gets `herdr.send`.
         let bridge = if root.is_some() {
@@ -378,6 +385,8 @@ impl Pages {
             ""
         };
         let builder = with_handlers(wry::WebViewBuilder::new(), Source::Tab(id), &self.outbox)
+            .with_focused(false)
+            .with_visible(false)
             .with_initialization_script(bridge)
             .with_url(location.page_url())
             .with_asynchronous_custom_protocol(
@@ -626,7 +635,7 @@ impl Pages {
             let Some(view) = page.web() else {
                 return false;
             };
-            super::snapshot::capture(view, rect, move |tiff| {
+            super::snapshot::capture(view, rect, true, move |tiff| {
                 report(&sender, Event::Captured(Source::Tab(id), capture, tiff));
             });
             return true;

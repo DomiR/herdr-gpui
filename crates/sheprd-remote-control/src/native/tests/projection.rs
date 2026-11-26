@@ -36,6 +36,7 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
 
 fn project(summaries: HashMap<String, Summary>, pull_requests: &PullRequests) -> Home {
     Home::project(Sources {
+        labels: &Default::default(),
         checkouts: &Default::default(),
         recognized: &Default::default(),
         computer: "Studio",
@@ -48,6 +49,7 @@ fn project(summaries: HashMap<String, Summary>, pull_requests: &PullRequests) ->
         shortcuts_ms: 0,
         tags: Default::default(),
         version: "20261106.1",
+        unread: &Default::default(),
         waiting: 0,
     })
 }

@@ -11,6 +11,8 @@
 
 #[cfg(target_os = "macos")]
 pub(crate) mod agent;
+mod backend;
+pub(crate) mod borrow;
 #[cfg(target_os = "macos")]
 mod configuration;
 mod error;
@@ -23,9 +25,17 @@ pub(crate) mod install;
 #[cfg(target_os = "macos")]
 pub(crate) mod known;
 #[cfg(target_os = "macos")]
+pub(crate) mod lend;
+pub(crate) mod metadata;
+#[cfg(target_os = "macos")]
 mod quit;
 #[cfg(target_os = "macos")]
+pub(crate) mod readiness;
+pub(crate) mod remote;
+#[cfg(target_os = "macos")]
 mod settings;
+#[cfg(target_os = "macos")]
+pub(crate) mod settings_request;
 #[cfg(target_os = "macos")]
 mod store;
 #[cfg(target_os = "macos")]
@@ -37,9 +47,12 @@ pub(crate) use {
     settings::{Display, Limits, Patch, Settings},
     store::{
         Listing, discard_state, drain_settings, list, queue_settings, queued_settings,
-        update_settings,
+        resolve_name, update_settings,
     },
-    vm::{Status, delete, release, running, save_image, shut_down, start, status, suspend, view},
+    vm::{
+        Status, capacity, check_capacity, check_capacity_in, delete, release, running, save_image,
+        shut_down, start, status, suspend, view,
+    },
 };
 
 use serde::{Deserialize, Serialize};

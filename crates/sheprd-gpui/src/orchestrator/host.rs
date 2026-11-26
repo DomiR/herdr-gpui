@@ -455,14 +455,14 @@ impl SheprdWindow {
                 if super::open_linear_link(&url, cx) {
                     return;
                 }
-                match WebUrl::try_from(url.as_str()) {
+                 match WebUrl::try_from(url.as_str()) {
                     Ok(url) => {
                         if let Some((_, workspace)) = self.browser_key() {
                             let endpoint = self.endpoints[self.selected_endpoint].id.clone();
                             // Only a page tab shows behind the section; the system
                             // browser, or a page that did not open, leaves it be.
                             let opened =
-                                self.open_workspace_page(&endpoint, &workspace, url, window, cx);
+                                self.open_workspace_page(&endpoint, &workspace, url, true, window, cx);
                             if opened == crate::browser::PageOpened::Tab {
                                 // A page is no issue's worktree to come back from.
                                 if let Some(view) = self.orchestrator_view(id).cloned() {

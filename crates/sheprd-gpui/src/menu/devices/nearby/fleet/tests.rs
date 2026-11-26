@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use super::Offer;
+use super::Ask;
 use sheprd_remote_control::control::fleet::{Kind, MemberView, View, bluetooth::Hint};
 
 const OURS: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -34,53 +34,42 @@ fn hint(fleet: &str) -> Hint {
 }
 
 #[test]
-fn the_offer_follows_both_fleets() {
+fn pairing_brings_the_two_into_the_fleet_either_has() {
     let ours = view();
-    assert_eq!(Offer::of(Some(&ours), true, Some(&hint(OURS))), Offer::Same);
+    // A member invites the other computer, in none, without asking.
+    assert_eq!(Ask::of(Some(&ours), true, None), Ask::Invite(hint(OURS)));
+    // In no fleet, this computer joins the other's.
     assert_eq!(
-        Offer::of(Some(&ours), true, Some(&hint(THEIRS))),
-        Offer::Other(hint(OURS))
+        Ask::of(None, false, Some(&hint(THEIRS))),
+        Ask::Join(THEIRS.into())
     );
+    // Each in its own: the invitation goes, and the other pairs only.
     assert_eq!(
-        Offer::of(Some(&ours), true, None),
-        Offer::Invite(hint(OURS))
+        Ask::of(Some(&ours), true, Some(&hint(THEIRS))),
+        Ask::Invite(hint(OURS))
     );
+    // Neither in a fleet: this computer founds one.
+    assert_eq!(Ask::of(None, false, None), Ask::Found);
+    // Already together: pairing only.
+    assert_eq!(Ask::of(Some(&ours), true, Some(&hint(OURS))), Ask::Nothing);
+    // A fleet held as a shared host, or after a removal, asks nothing.
     assert_eq!(
-        Offer::of(None, false, Some(&hint(THEIRS))),
-        Offer::Join(hint(THEIRS))
+        Ask::of(Some(&ours), false, Some(&hint(THEIRS))),
+        Ask::Nothing
     );
-    assert_eq!(Offer::of(None, false, None), Offer::Found);
-    // A fleet held as a shared host, or after a removal, offers nothing.
-    assert_eq!(
-        Offer::of(Some(&ours), false, Some(&hint(THEIRS))),
-        Offer::None
-    );
-    assert_eq!(Offer::of(Some(&ours), false, None), Offer::None);
-}
-
-#[test]
-fn only_a_choice_holds_the_claim_back() {
-    assert!(Offer::Invite(hint(OURS)).asks());
-    assert!(Offer::Join(hint(THEIRS)).asks());
-    assert!(Offer::Found.asks());
-    assert!(!Offer::Same.asks());
-    assert!(!Offer::Other(hint(OURS)).asks());
-    assert!(!Offer::None.asks());
+    assert_eq!(Ask::of(Some(&ours), false, None), Ask::Nothing);
 }
 
 mod page {
-    use super::{OURS, THEIRS, hint, view};
+    use super::{OURS, THEIRS, hint};
     use crate::{
         SheprdWindow,
         fleet::Fleet,
-        menu::devices::nearby::{Found, NearbySetup, Step, fleet::Offer},
+        menu::devices::nearby::{Found, NearbySetup, Step},
         sidebar::layout_tests::fixture_window,
     };
     use gpui::TestAppContext;
-    use sheprd_remote_control::control::{
-        desktop::PairOutput,
-        fleet::bluetooth::{ClaimFleet, Hint},
-    };
+    use sheprd_remote_control::control::{desktop::PairOutput, fleet::bluetooth::Hint};
 
     fn exchanging(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) {
         let link = crate::menu::devices::nearby::link::input(view, cx);
@@ -109,42 +98,42 @@ mod page {
         }
     }
 
-    fn step(view: &SheprdWindow) -> (Offer, bool) {
-        match &view.menu.nearby_setup.as_ref().unwrap().step {
-            Step::Code { offer, decided, .. } => (offer.clone(), *decided),
-            other => panic!("{other:?}"),
-        }
-    }
-
     #[gpui::test]
-    fn a_member_is_asked_before_inviting_and_may_pair_only(cx: &mut TestAppContext) {
+    fn the_code_shows_without_a_question(cx: &mut TestAppContext) {
         let (window, cx) = cx.add_window_view(fixture_window);
         window.update_in(cx, |view, window, cx| {
             Fleet::install(cx);
-            Fleet::set_view(cx, Some(view_of_member()));
+            Fleet::set_view(cx, None);
             exchanging(view, cx);
-            view.nearby_output(code(None), window, cx);
-            assert_eq!(step(view), (Offer::Invite(hint(OURS)), false));
-            view.choose_nearby_fleet(false, cx);
-            assert_eq!(step(view), (Offer::Invite(hint(OURS)), true));
-            // Decided once: a second click changes nothing.
-            view.choose_nearby_fleet(true, cx);
-            assert!(step(view).1);
+            view.nearby_output(code(Some(hint(THEIRS))), window, cx);
+            let setup = view.menu.nearby_setup.as_ref().unwrap();
+            assert!(matches!(&setup.step, Step::Code { code, .. } if code == "428913"));
+            assert_eq!(setup.error, None);
         });
     }
 
     #[gpui::test]
-    fn the_same_fleet_or_another_claims_without_asking(cx: &mut TestAppContext) {
+    fn a_bundle_the_daemon_could_not_sign_pairs_only_and_says_why(cx: &mut TestAppContext) {
         let (window, cx) = cx.add_window_view(fixture_window);
         window.update_in(cx, |view, window, cx| {
             Fleet::install(cx);
-            Fleet::set_view(cx, Some(view_of_member()));
-            exchanging(view, cx);
-            view.nearby_output(code(Some(hint(OURS))), window, cx);
-            assert_eq!(step(view), (Offer::Same, true));
+            Fleet::set_view(cx, None);
             exchanging(view, cx);
             view.nearby_output(code(Some(hint(THEIRS))), window, cx);
-            assert_eq!(step(view), (Offer::Other(hint(OURS)), true));
+            let attempt = view.menu.nearby_setup.as_ref().unwrap().attempt;
+            view.nearby_claim_with(
+                attempt,
+                Err(crate::fleet::Error::Daemon(
+                    "this computer listens on no relay".into(),
+                )),
+                cx,
+            );
+            // The pairing goes on: the page still shows the code.
+            let setup = view.menu.nearby_setup.as_ref().unwrap();
+            assert!(matches!(setup.step, Step::Code { .. }));
+            assert_eq!(setup.error, None);
+            let error = Fleet::error(cx).unwrap();
+            assert!(error.contains("no relay"), "{error}");
         });
     }
 
@@ -155,36 +144,72 @@ mod page {
             Fleet::install(cx);
             Fleet::set_view(cx, None);
             exchanging(view, cx);
-            view.nearby_output(code(Some(hint(THEIRS))), window, cx);
-            assert_eq!(step(view), (Offer::Join(hint(THEIRS)), false));
+            view.nearby_output(code(Some(hint(OURS))), window, cx);
             let attempt = view.menu.nearby_setup.as_ref().unwrap().attempt;
             view.stop_nearby_pairing(cx);
-            // The daemon's bundle arrives after the cancel: nothing moves.
-            view.nearby_claim_with(attempt, Ok(ClaimFleet::Invite(hint(OURS))), cx);
+            view.nearby_claim_with(attempt, Err(crate::fleet::Error::NoDaemon), cx);
             let setup = view.menu.nearby_setup.as_ref().unwrap();
             assert_eq!(setup.step, Step::Looking);
-            assert_eq!(setup.error, None);
+            assert_eq!(Fleet::error(cx), None);
         });
     }
 
     #[gpui::test]
-    fn a_daemon_that_cannot_sign_stops_the_pairing(cx: &mut TestAppContext) {
+    fn a_claim_that_carries_the_fleet_holds_it_until_it_ends(cx: &mut TestAppContext) {
+        let (window, cx) = cx.add_window_view(fixture_window);
+        window.update_in(cx, |view, window, cx| {
+            Fleet::install(cx);
+            Fleet::set_view(cx, None);
+            exchanging(view, cx);
+            view.nearby_output(code(Some(hint(THEIRS))), window, cx);
+            // A join from Settings, or another pairing, waits for it.
+            assert!(Fleet::busy(cx));
+            let attempt = view.menu.nearby_setup.as_ref().unwrap().attempt;
+            assert!(!Fleet::hold_for_pairing(cx, attempt + 1));
+            // Cancelled before the other computer allowed it: free again.
+            view.stop_nearby_pairing(cx);
+            assert!(!Fleet::busy(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_pairing_while_another_fleet_change_runs_pairs_only(cx: &mut TestAppContext) {
+        let (window, cx) = cx.add_window_view(fixture_window);
+        window.update_in(cx, |view, window, cx| {
+            Fleet::install(cx);
+            Fleet::set_view(cx, None);
+            crate::fleet::join::set_acting(cx, "studio", true);
+            exchanging(view, cx);
+            view.nearby_output(code(Some(hint(THEIRS))), window, cx);
+            let setup = view.menu.nearby_setup.as_ref().unwrap();
+            assert!(matches!(setup.step, Step::Code { .. }));
+            assert_eq!(
+                Fleet::error(cx),
+                Some(crate::fleet::Error::Busy.to_string())
+            );
+            // The running change still holds the fleet, not this pairing.
+            crate::fleet::join::set_acting(cx, "studio", false);
+            assert!(!Fleet::busy(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_failed_or_late_answer_frees_the_fleet(cx: &mut TestAppContext) {
         let (window, cx) = cx.add_window_view(fixture_window);
         window.update_in(cx, |view, window, cx| {
             Fleet::install(cx);
             Fleet::set_view(cx, None);
             exchanging(view, cx);
             view.nearby_output(code(None), window, cx);
-            assert_eq!(step(view), (Offer::Found, false));
             let attempt = view.menu.nearby_setup.as_ref().unwrap().attempt;
+            view.nearby_claim_with(attempt, Err(crate::fleet::Error::NoRelays), cx);
+            assert!(!Fleet::busy(cx));
+            exchanging(view, cx);
+            view.nearby_output(code(None), window, cx);
+            let attempt = view.menu.nearby_setup.as_ref().unwrap().attempt;
+            exchanging(view, cx);
             view.nearby_claim_with(attempt, Err(crate::fleet::Error::NoDaemon), cx);
-            let setup = view.menu.nearby_setup.as_ref().unwrap();
-            assert_eq!(setup.step, Step::Looking);
-            assert!(setup.error.is_some());
+            assert!(!Fleet::busy(cx));
         });
-    }
-
-    fn view_of_member() -> sheprd_remote_control::control::fleet::View {
-        view()
     }
 }

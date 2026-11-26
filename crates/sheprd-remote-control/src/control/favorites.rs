@@ -93,13 +93,20 @@ impl Favorites {
     }
 }
 
-fn valid_pane(pane: &str) -> bool {
+pub(crate) fn valid_pane(pane: &str) -> bool {
     !pane.trim().is_empty() && pane.len() <= MAX_PANE_BYTES && !pane.chars().any(char::is_control)
 }
 
 /// Whether `pane` belongs to the primary Herdr 1 session.
-fn primary_pane(pane: &str) -> bool {
-    !pane.starts_with(CORE_PREFIX) && !pane.starts_with(SESSION_PREFIX)
+pub(crate) fn primary_pane(pane: &str) -> bool {
+    !pane.starts_with(CORE_PREFIX)
+        && !pane.starts_with(SESSION_PREFIX)
+        && !pane.starts_with("tmux:")
+}
+
+/// Managed tmux terminals keep the same UUID across server and host restarts.
+pub fn tmux_pane(address: &str) -> String {
+    format!("tmux:{address}")
 }
 
 /// The id phones and favorites know the herdr-core terminal at `address`

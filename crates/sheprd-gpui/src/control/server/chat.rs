@@ -102,6 +102,39 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Unread { switch, pane } => in_window(&caller, cx, |view, window, cx| {
+            let pane = pane
+                .or_else(|| callers_pane(&caller))
+                .or_else(|| view.focused_core_key(window, cx))
+                .or_else(|| {
+                    view.live
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.focused_pane_id.clone())
+                });
+            let Some(pane) = pane else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            // The same agents favorites name, by the same keys.
+            let Some(starred) = view.starred_pane(&pane) else {
+                return not_found(format!("Pane {pane} runs no agent this window can mark"));
+            };
+            let agent = crate::agent_read::Agent {
+                endpoint: starred.endpoint,
+                key: starred.key,
+            };
+            let was = view.agent_read.contains(&agent.endpoint, &agent.key);
+            let unread = switch.apply(was);
+            if unread != was {
+                crate::agent_read::AgentRead::set(cx, &agent, !unread);
+            }
+            Response::Chat {
+                reply: Reply::Unread {
+                    pane_id: pane,
+                    unread,
+                },
+            }
+        }),
         ChatOp::View { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             // A herdr-core pane is nobody's Herdr pane: the one holding the
             // keyboard comes before Herdr's focused pane.
@@ -156,7 +189,7 @@ fn start_new(
         }
     };
     let own = callers_pane(caller);
-    let beside = pane.or_else(|| caller.pane_id.clone());
+    let beside = pane.or_else(|| own.clone());
     let kept = brief.clone();
     let response = in_window(caller, cx, move |view, _, cx| {
         // A chat's agent asking for another chat gets one like its
@@ -180,8 +213,7 @@ fn start_new(
             .as_ref()
             .filter(|(own, _)| *own == agent)
             .map(|(_, settings)| settings);
-        // With no Herdr pane named, as from an agent in a herdr-core
-        // pane, a herdr-core tab in the active group splits instead.
+        // A command outside a pane may use the core tab in the active group.
         let core = beside
             .is_none()
             .then(|| view.core_chat_group_tab(None, cx))
@@ -196,9 +228,9 @@ fn start_new(
             match core {
                 Some(tab) => view.start_core_chat(agent, tab, carry, cx),
                 None if beside.is_none() && view.kept_in_front().is_some() => {
-                    view.start_kept_core_chat(agent, carry, cx)
+                    view.start_kept_core_chat(agent, carry, None, false, cx)
                 }
-                None => view.start_chat(agent, beside.as_deref(), carry),
+                None => view.start_chat_with_focus(agent, beside.as_deref(), carry, false),
             }
         };
         view.chats.brief = None;
@@ -254,6 +286,24 @@ pub(super) fn serve_parked(
         ));
         return;
     }
+    let parent = callers_pane(&caller).and_then(|key| {
+        let handle = super::window_for(&caller, cx).ok()?;
+        handle
+            .read_with(cx, |view, _| {
+                let pane = view.chats.pane(&key)?;
+                let transcript = pane.session.transcript();
+                let turn = transcript.turn?;
+                Some(transcript.delegated_brief().map_or_else(
+                    || sheprd_chat_protocol::brief::Delegation {
+                        endpoint: pane.target.endpoint.clone(),
+                        started_ms: turn.started_ms,
+                    },
+                    |(root, _)| root.clone(),
+                ))
+            })
+            .ok()
+            .flatten()
+    });
     let written = std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot = written.clone();
     let task = cx.background_executor().spawn(async move {
@@ -263,7 +313,13 @@ pub(super) fn serve_parked(
         {
             return Err(crate::chat::brief::Error::Unsupported);
         }
-        Brief::write(&prompt, None)
+        let mut brief = Brief::write(&prompt, None)?;
+        brief.parent = parent;
+        if let Some(owner) = &brief.parent {
+            let task = sheprd_chat_protocol::brief::DelegatedTask::new(owner.clone(), &prompt);
+            brief.report_launch(Some(task.label));
+        }
+        Ok(brief)
     });
     cx.spawn(async move |cx| {
         let result = task.await;

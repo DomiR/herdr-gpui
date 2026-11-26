@@ -18,6 +18,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     ) -> Bool {
         AppLock.migrate()
         PushRelaySetting.applyDefault()
+        LiveActivityStyleSetting.migrate()
+        // ActivityKit can wake a locked phone without creating a SwiftUI scene.
+        model.tokens.start()
         AppModel.current = model
         UNUserNotificationCenter.current().delegate = self
         Task { await NotificationCategories.register(.finished) }
@@ -102,6 +105,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
             let name = model.computers.first { $0.fingerprint == Fingerprint(computer) }?.name ?? ""
             let terminal = info[AlertKeys.terminal] as? Bool ?? false
             model.open(ChatLink(computer: name, computerId: computer, pane: pane, terminal: terminal).url)
+            return
+        }
+        if response.actionIdentifier == AlertPresentation.openPullRequestAction {
+            if let address = info[AlertKeys.pullRequest] as? String, let pull = AlertPullRequest(address) {
+                model.openPullRequest(pull)
+            }
             return
         }
         let permission = (info[AlertKeys.permission] as? NSNumber).map { PermissionId($0.uint64Value) }

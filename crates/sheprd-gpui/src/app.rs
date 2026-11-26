@@ -175,6 +175,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::remote::nearby::desktop::install(cx);
         crate::device_tags::DeviceTags::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
+        crate::agent_read::AgentRead::install(cx);
         crate::relay_sharing::RelaySharing::install(cx);
         crate::fleet::Fleet::install(cx);
         // Nor do they read the user's agent sessions.
@@ -320,7 +321,7 @@ pub(crate) fn run() -> std::process::ExitCode {
         return exit;
     }
     // A build with the `moonframe` feature opens the Luau window on a plain
-    // launch, unless the user chose the classic one; everything else stays
+    // launch, when the user chose Moonframe; everything else stays
     // the app's own.
     #[cfg(feature = "moonframe")]
     if crate::luau_window::wanted(&args, crate::luau_window::chosen) {

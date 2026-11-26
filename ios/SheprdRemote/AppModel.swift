@@ -50,7 +50,7 @@ final class AppModel {
     /// and those typed in Settings. Kept on this phone across launches.
     private(set) var savedRelays = AppModel.loadRelays() {
         didSet {
-            fleet.savedRelays = savedRelays.forEveryComputer
+            fleet.savedRelays = savedRelays.dialing
             if let data = try? JSONEncoder().encode(savedRelays) {
                 UserDefaults.standard.set(data, forKey: Self.relaysKey)
             }
@@ -90,6 +90,9 @@ final class AppModel {
     var creating: Creating?
     /// A spoken command under way, shown as a sheet over every tab.
     var voice: VoiceSession?
+    /// A pull request a notification's Open PR asked for, shown as a
+    /// sheet over every tab (`openPullRequest`).
+    var pendingPullRequest: PullRequestRoute?
     /// A command asked for while the app was locked; the unlock runs it.
     struct PendingTalk { var words: String? }
     @ObservationIgnored var pendingTalk: PendingTalk?
@@ -101,6 +104,9 @@ final class AppModel {
     /// A tab to switch to, from a Control or an intent; the root view
     /// shows it and clears it.
     var pendingTab: RootTab?
+    /// Whether `pendingTab` opens at its root, as an agent's open does:
+    /// the pages on top of it close. Cleared with `pendingTab`.
+    var pendingTabRoot = false
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
@@ -234,6 +240,8 @@ final class AppModel {
     let tokens: ActivityTokens
     /// Settings' "Send test push", per computer.
     let pushTests: PushTests
+    /// Settings' "Start Test Activity".
+    let activityTest: ActivityTest
     let fleet: Fleet
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
@@ -244,6 +252,8 @@ final class AppModel {
     let tagFilter = TagFilterStore()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
+    /// Agents on paired computers driving the app, where each is allowed.
+    let agents: AgentControl
     let termKeys = TermKeyStore()
     let bluetooth = NearbyBluetooth()
     /// Bluetooth presence with the computers that have it on.
@@ -261,7 +271,9 @@ final class AppModel {
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
         pushTests = PushTests(sessions: sessions, tokens: tokens)
+        activityTest = ActivityTest(tokens: tokens)
         fleet = Fleet(sessions: sessions)
+        agents = AgentControl()
         hostLinks = HostLinks(sessions: sessions)
         fleetMembership = FleetMembership(sessions: sessions)
         var loaded = false
@@ -274,6 +286,7 @@ final class AppModel {
         }
         // Property observers do not run during `init`.
         tokens.computers = computers
+        fleet.agentsAllowed = { [agents] in agents.allows($0) }
         fleet.sync(computers)
         // Every relay a paired computer named is kept, so it is there to
         // pick from, and to dial, when that computer cannot be asked.
@@ -281,11 +294,14 @@ final class AppModel {
         let named = computers.compactMap(\.relay).flatMap(\.relays)
         // Which old relays were typed is decided only against the paired
         // computers: read wrong, every relay would look typed.
-        if loaded { relays.settle(named: Set(named)) }
+        if loaded {
+            relays.settle(named: Set(named))
+            relays.keepRemoved(named: Set(named))
+        }
         relays.learn(named)
         keep(relays)
         // Unchanged, the property's observer did not run.
-        fleet.savedRelays = savedRelays.forEveryComputer
+        fleet.savedRelays = savedRelays.dialing
         presence.onAddresses = { [weak self] fingerprint, origins in self?.update(fingerprint, origins: origins) }
         fleet.onRelay = { [weak self] device, record in self?.setRelay(device, record) }
         // Back in range after iOS relaunched the app: tokens may be stale.
@@ -306,6 +322,10 @@ final class AppModel {
             self?.fleetMembership.online(computer)
         }
         fleet.onTags = { [weak self] in self?.tagsArrived($0, for: $1) }
+        fleet.onDrive = { [weak self] id, command, computer in
+            guard let self else { return }
+            agents.perform(id, command, from: computer, model: self)
+        }
         fleet.onTagsAnswer = { [weak self] in self?.tagsAnswered($0, for: $1) }
         shortcuts.perform = { [weak fleet] actions in
             for action in actions {
@@ -331,6 +351,26 @@ final class AppModel {
             Task { @MainActor in self?.fleet.networkChanged() }
         }
         paths.start(queue: .main)
+    }
+
+    /// The computers the lists show: the paired ones, or the demo's while
+    /// it runs. Settings and pairing still read `computers`.
+    var shownComputers: [Computer] { fleet.demo ? DemoFleet.computers : computers }
+
+    /// Whether there is anything to list: a paired computer or the demo.
+    /// Until then the app shows only its offer to install, pair, or explore
+    /// the demo, with no search, buttons, or tabs leading nowhere.
+    var hasComputers: Bool { !shownComputers.isEmpty }
+
+    /// Shows the demo's made-up computers until one is paired (`DemoFleet`).
+    func startDemo() {
+        guard computers.isEmpty else { return }
+        fleet.startDemo()
+    }
+
+    func endDemo() {
+        fleet.endDemo()
+        fleet.sync(computers)
     }
 
     /// Keeps `computer`; whether it was saved.
@@ -430,14 +470,15 @@ final class AppModel {
         return added
     }
 
-    /// Forgets a relay no paired computer names any more. One a computer
-    /// names stays for it, and is only no longer tried for the others.
+    /// Forgets a relay. One a paired computer names is remembered as
+    /// removed, so it is neither learned again nor dialed for that
+    /// computer until the user types it back.
     func removeRelay(_ relay: RelayEndpoint) {
         var relays = savedRelays
         if computers(naming: relay).isEmpty {
             relays.remove(relay)
         } else {
-            relays.unshare(relay)
+            relays.drop(relay)
         }
         keep(relays)
     }
@@ -461,6 +502,9 @@ final class AppModel {
         computers.removeAll { $0.device == computer.device }
         save()
         try? NotifyKey.forget(computer.fingerprint)
+        if ActivityGrouping.shared(for: computer.fingerprint) {
+            Task { await tokens.groupingChanged(sharedChanged: true) }
+        }
         hostLinks.forget(computer)
         collapsed.computers.forget(computer.device)
         shortcuts.offline(computer.device)
@@ -484,6 +528,8 @@ final class AppModel {
     /// Opens a Live Activity's or notification's link in the app.
     func open(_ url: URL) {
         guard let link = ChatLink(url: url) else { return }
+        // The test activity this phone started on itself opens no chat.
+        guard link.computerId != SelfTestPush.sender else { return }
         guard let fingerprint = link.fingerprint,
               let computer = computers.first(where: { $0.fingerprint == fingerprint })
         else {
@@ -528,9 +574,7 @@ final class AppModel {
     /// The name to show for `computer`: its own, plus the start of its
     /// fingerprint when another paired computer has the same name.
     func displayName(_ computer: Computer) -> String {
-        let twins = computers.filter { $0.name == computer.name }.count
-        guard twins > 1 else { return computer.name }
-        return "\(computer.name) (\(computer.fingerprint.hex.prefix(8)))"
+        shownComputers.displayName(of: computer)
     }
 
     /// The paired computer that vouched for `computer`, for one paired

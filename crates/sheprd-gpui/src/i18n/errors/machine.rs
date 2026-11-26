@@ -9,6 +9,9 @@ impl Localize for Error {
             #[cfg(target_os = "macos")]
             Self::Agent(error) => error.localize(),
             Self::Busy(name) => fl!("error-machine-busy", name = name.as_str()),
+            Self::Capacity { in_use, limit } => {
+                fl!("error-machine-capacity", in_use = *in_use, limit = *limit)
+            }
             Self::Cpus { min, max } => fl!("error-machine-cpus", min = *min, max = *max),
             Self::Delete { path, source } => fl!(
                 "error-machine-delete",
@@ -26,8 +29,21 @@ impl Localize for Error {
                 fl!("error-machine-image-not-found", name = name.as_str())
             }
             Self::InvalidDisplay => fl!("error-machine-invalid-display"),
+            Self::InvalidMetadata { path, reason } => fl!(
+                "error-machine-invalid-metadata",
+                path = path.display().to_string(),
+                reason = reason.as_str()
+            ),
             Self::InvalidName => fl!("error-machine-invalid-name"),
             Self::Memory { min, max } => fl!("error-machine-memory", min = *min, max = *max),
+            Self::NameMismatch {
+                requested,
+                installed,
+            } => fl!(
+                "error-machine-name-mismatch",
+                requested = requested.as_str(),
+                installed = installed.as_str()
+            ),
             Self::NoStateDir => fl!("error-machine-no-state-dir"),
             Self::NotInstalled(path) => fl!(
                 "error-machine-not-installed",
@@ -38,8 +54,14 @@ impl Localize for Error {
                 path = path.display().to_string(),
                 error = source.to_string()
             ),
+            Self::Remote(error) => error.localize(),
             Self::Suspended(name) => fl!("error-machine-suspended", name = name.as_str()),
             Self::Unsupported => fl!("error-machine-unsupported"),
+            Self::UnsupportedCapability { name, capability } => fl!(
+                "error-machine-unsupported-capability",
+                name = name.as_str(),
+                capability = *capability
+            ),
             Self::Write { path, source } => fl!(
                 "error-machine-write",
                 path = path.display().to_string(),
@@ -62,6 +84,13 @@ impl Localize for crate::machine::agent::Error {
             Error::Refused { refusal, message } => match refusal {
                 Refusal::Accessibility => fl!("error-machine-agent-accessibility"),
                 Refusal::ScreenRecording => fl!("error-machine-agent-screen-recording"),
+                Refusal::NotReady => {
+                    fl!("error-machine-agent-not-ready", message = message.as_str())
+                }
+                Refusal::Unsupported => fl!(
+                    "error-machine-agent-unsupported",
+                    message = message.as_str()
+                ),
                 Refusal::Invalid | Refusal::Failed => {
                     fl!("error-machine-agent-refused", message = message.as_str())
                 }
@@ -88,6 +117,11 @@ impl Localize for crate::machine::install::Error {
         use crate::machine::install::Error;
         match self {
             Error::Cancelled => fl!("error-machine-install-cancelled"),
+            Error::ChecksumMismatch { expected, actual } => fl!(
+                "error-machine-install-checksum-mismatch",
+                expected = expected.as_str(),
+                actual = actual.as_str()
+            ),
             Error::Download(source) => {
                 fl!("error-machine-install-download", error = source.to_string())
             }
@@ -99,6 +133,12 @@ impl Localize for crate::machine::install::Error {
                 path = path.display().to_string(),
                 error = source.to_string()
             ),
+            Error::ImageFormat(message) => {
+                fl!(
+                    "error-machine-install-image-format",
+                    message = message.as_str()
+                )
+            }
             Error::Incomplete { got, expected } => fl!(
                 "error-machine-install-incomplete",
                 got = format!("{:.1}", *got as f64 / 1e9), // i18n: data
@@ -114,6 +154,61 @@ impl Localize for crate::machine::install::Error {
             ),
             Error::NotSupported => fl!("error-machine-install-not-supported"),
             Error::Status(status) => fl!("error-machine-install-status", status = *status),
+            Error::UnknownImage(image) => {
+                fl!(
+                    "error-machine-install-unknown-image",
+                    image = image.as_str()
+                )
+            }
+        }
+    }
+}
+
+impl Localize for crate::machine::remote::Error {
+    fn localize(&self) -> String {
+        use crate::machine::remote::Error;
+        match self {
+            Error::Answer { host, source } => fl!(
+                "error-machine-remote-answer",
+                host = host.as_str(),
+                error = source.to_string()
+            ),
+            Error::Base64(source) => {
+                fl!("error-machine-remote-base64", error = source.to_string())
+            }
+            Error::Decode(source) => {
+                fl!("error-machine-remote-decode", error = source.to_string())
+            }
+            Error::Encode(source) => {
+                fl!("error-machine-remote-encode", error = source.to_string())
+            }
+            Error::Missing(host) => fl!("error-machine-remote-missing", host = host.as_str()),
+            Error::NotPng => fl!("error-machine-remote-not-png"),
+            Error::NotRunning(host) => {
+                fl!("error-machine-remote-not-running", host = host.as_str())
+            }
+            Error::Refused { host, message } => fl!(
+                "error-machine-remote-refused",
+                host = host.as_str(),
+                message = message.as_str()
+            ),
+            Error::Request { host, source } => fl!(
+                "error-machine-remote-request",
+                host = host.as_str(),
+                error = source.to_string()
+            ),
+            Error::Run { host, source } => fl!(
+                "error-machine-remote-run",
+                host = host.as_str(),
+                error = source.to_string()
+            ),
+            Error::TooLarge(host) => fl!("error-machine-remote-too-large", host = host.as_str()),
+            Error::TooOld(host) => fl!("error-machine-remote-too-old", host = host.as_str()),
+            Error::Write { path, source } => fl!(
+                "error-machine-write",
+                path = path.display().to_string(),
+                error = source.to_string()
+            ),
         }
     }
 }

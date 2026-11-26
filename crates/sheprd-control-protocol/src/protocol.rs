@@ -9,8 +9,10 @@ pub mod doc;
 pub mod events;
 pub mod fleet;
 pub mod hosts;
+pub mod lend;
 pub mod link;
 pub mod mods;
+pub mod phone;
 pub mod remote;
 pub mod settings;
 pub mod tabs;
@@ -46,7 +48,10 @@ pub enum Placement {
 /// 21: `via` on the caller and on feedback, for requests `sheprd mcp` relays
 /// (upstream's 16). 22: `chat` `favorite` (upstream's 17).
 /// 23: `fleet` (upstream's 18). 24: `chat` `new` `prompt` (upstream's 19).
-pub const PROTOCOL_VERSION: u32 = 24;
+/// 25: `phone` (upstream's 20). 26: Settings navigation and agent guidance
+/// (upstream's 21). 27: `machine` `start` and `on` (a virtual Mac on another
+/// computer), `via` `lend`, and `lending` (upstream's 22).
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -84,6 +89,7 @@ macro_rules! relay {
             Request::Cloud(call) => $($borrow)+ call.caller.via,
             Request::Remote(call) => $($borrow)+ call.caller.via,
             Request::Fleet(call) => $($borrow)+ call.caller.via,
+            Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
         }
     };
@@ -136,6 +142,8 @@ pub enum Request {
     Doc(Call<doc::DocOp>),
     #[serde(rename = "fleet")]
     Fleet(Call<fleet::FleetOp>),
+    #[serde(rename = "phone")]
+    Phone(Call<phone::Ask>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -168,6 +176,7 @@ impl Request {
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Doc(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
+            Self::Phone(_) => phone::WAIT_SECONDS,
             _ => 0,
         };
         wait.min(MAX_WAIT_SECONDS)
@@ -183,6 +192,8 @@ impl Request {
                 matches!(&call.op, doc::DocOp::Diff { wait, .. } if *wait > 0)
             }
             Self::Cloud(call) => call.op.wait_seconds() > 0,
+            // An ask waits for the person's answer on their phone.
+            Self::Phone(_) => true,
             Self::Open(_)
             | Self::Reload(_)
             | Self::Notes(_)
@@ -268,17 +279,39 @@ pub enum Via {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client: Option<String>,
     },
+    /// `sheprd machine lend`, run over SSH by another computer's Sheprd
+    /// that borrows a virtual Mac here. `borrower` names that computer and
+    /// `owner` the pane or terminal there that asked; together they hold a
+    /// reservation, which never equals a local pane's. The app refuses
+    /// everything but virtual Mac requests from it, and those too while it
+    /// does not lend.
+    Lend { borrower: String, owner: String },
 }
 
 /// The longest MCP client name a request carries.
 pub const MAX_CLIENT_NAME: usize = 64;
+/// The longest borrower or owner name a lent request carries.
+pub const MAX_LEND_NAME: usize = 128;
 
 impl Via {
+    /// The borrowing computer and its owner, for a lent request.
+    pub fn lend(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Lend { borrower, owner } => Some((borrower, owner)),
+            Self::Mcp { .. } => None,
+        }
+    }
+
     /// Whether the relay respects the bounds above.
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Mcp { client } => client.as_deref().is_none_or(|name| {
                 name.len() <= MAX_CLIENT_NAME && !name.chars().any(char::is_control)
+            }),
+            Self::Lend { borrower, owner } => [borrower, owner].iter().all(|name| {
+                !name.is_empty()
+                    && name.len() <= MAX_LEND_NAME
+                    && !name.chars().any(char::is_control)
             }),
         }
     }
@@ -422,6 +455,9 @@ pub enum Response {
     },
     Fleet {
         reply: fleet::Reply,
+    },
+    Phone {
+        answer: phone::Answer,
     },
     Error {
         code: ErrorCode,

@@ -70,6 +70,9 @@ impl OrchestratorView {
     pub(super) fn render_banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let look = &self.look;
         let mut banners = Vec::new();
+        // Worktrees of one repository each read the same sources, so one
+        // failure would otherwise repeat once per checkout listed.
+        let mut seen = std::collections::HashSet::new();
         let named = self.projects_named().count() > 1;
         for repo in self.projects_named() {
             // With several projects listed, each says whose trouble it is.
@@ -99,13 +102,10 @@ impl OrchestratorView {
                 ));
             }
             if let Some(error) = &snapshot.error {
-                banners.push((
-                    slot(Of::Error),
-                    RED,
-                    "icons/x.svg",
-                    of(error.localize()),
-                    None,
-                ));
+                let text = of(error.localize());
+                if seen.insert((None, text.clone())) {
+                    banners.push((slot(Of::Error), RED, "icons/error.svg", text, None));
+                }
             }
             // Each section reports only its own sources' trouble, as its
             // header shows only their chips: GitHub's failures are not the
@@ -124,6 +124,9 @@ impl OrchestratorView {
                         "azure-devops-menu-connect-banner",
                         repository = status.key.repository.as_str()
                     );
+                    if !seen.insert((Some(status.key.clone()), text.clone())) {
+                        continue;
+                    }
                     banners.push((
                         slot(Of::Source(status.key.clone())),
                         YELLOW,
@@ -142,6 +145,9 @@ impl OrchestratorView {
                     ),
                     _ => continue,
                 };
+                if !seen.insert((Some(status.key.clone()), text.clone())) {
+                    continue;
+                }
                 let hue = if matches!(status.state, SyncState::Capped { .. }) {
                     YELLOW
                 } else {

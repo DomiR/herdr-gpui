@@ -668,6 +668,13 @@ impl Render for SheprdWindow {
         // Zen mode keeps toasts and menus: they carry errors and what the
         // user asked for, not chrome.
         let zen = self.zen_layout();
+        let standalone_header = !merged && !zen;
+        if let Some(last) = &mut self.hosted_full_header
+            && *last != standalone_header
+        {
+            *last = standalone_header;
+            cx.notify();
+        }
         let mut root = div()
             .capture_key_down(cx.listener(Self::application_menu_shortcut))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
@@ -680,6 +687,20 @@ impl Render for SheprdWindow {
                 canvas(
                     move |bounds, _, _| menu_bounds.set(bounds),
                     move |_, _, window, _| {
+                        // Native page clicks bypass GPUI. Every click reaching
+                        // it must return the keyboard before a child handles
+                        // it, even when that child occludes the root hitbox.
+                        #[cfg(any(target_os = "macos", windows))]
+                        {
+                            let entity = entity.clone();
+                            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    let _ = entity.update(cx, |this, _| {
+                                        this.browser.blur_page_keyboard();
+                                    });
+                                }
+                            });
+                        }
                         let scroll_entity = entity.clone();
                         window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
@@ -797,43 +818,20 @@ impl Render for SheprdWindow {
             .when(crate::menus::IN_WINDOW && !zen, |root| {
                 root.child(self.render_application_bar(window, cx))
             })
-            .when(!merged && !zen, |root| {
-                root.child(self.render_titlebar(window, cx))
-            })
+            .when(
+                standalone_header && self.hosted_full_header.is_none(),
+                |root| root.child(self.render_titlebar(window, cx)),
+            )
             .when(zen, |root| {
                 root.children(crate::titlebar::zen_inset(fill.ground(), window))
             })
-            .child(
-                div()
-                    .debug_selector(|| "window-body".into())
-                    // The sidebar leads, on the right in a right-to-left
-                    // language; the terminal area beside it never mirrors.
-                    .row()
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .children(sidebar.map(|(sidebar, width)| {
-                        let column = match merged {
-                            true => self.sidebar_column(sidebar, window, cx).into_any_element(),
-                            false => sidebar.into_any_element(),
-                        };
-                        self.sliding_sidebar(column, width)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .relative()
-                            .child(content)
-                            .children(self.render_notices(cx))
-                            .when(!self.hosted, |column| {
-                                column.children(self.zen_status_bar(cx))
-                            }),
-                    ),
-            );
+            .child(self.render_body(
+                sidebar.map(|(sidebar, width)| (sidebar.into_any_element(), width)),
+                content,
+                merged,
+                window,
+                cx,
+            ));
         // After the body, whose rows reserve the marks it draws, and under
         // everything that covers the body.
         if !self.hosted {
@@ -849,6 +847,10 @@ impl Render for SheprdWindow {
             // After every chat, which record where they are as they paint.
             root.extend([self.chat_turns_sweep(cx).into_any_element()]);
         }
+        root.extend(
+            crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)
+                .map(IntoElement::into_any_element),
+        );
         crate::titlebar::frame(window, self.theme.active, root)
     }
 }

@@ -59,6 +59,7 @@ mod preview;
 mod px0;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod record;
+mod remote_machine_tab;
 #[cfg(any(target_os = "macos", windows))]
 mod shown_pages;
 #[cfg(target_os = "macos")]

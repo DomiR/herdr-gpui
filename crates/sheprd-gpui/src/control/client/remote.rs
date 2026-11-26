@@ -19,6 +19,7 @@ pub(super) fn remote(command: RemoteCommand, context: &Context) -> crate::Result
         RemoteCommand::Pair { address } => RemoteOp::Pair { address },
         RemoteCommand::Devices => RemoteOp::Devices,
         RemoteCommand::PushStatus => RemoteOp::PushStatus,
+        RemoteCommand::TestPush => RemoteOp::TestPush,
         RemoteCommand::Revoke { device } => RemoteOp::Revoke { device },
         RemoteCommand::Restart => RemoteOp::Restart,
         RemoteCommand::AddLink => RemoteOp::AddLink {
@@ -28,6 +29,8 @@ pub(super) fn remote(command: RemoteCommand, context: &Context) -> crate::Result
             relay: relay.to_string(),
             token: if clear { None } else { Some(piped_token()?) },
         },
+        RemoteCommand::Shares => RemoteOp::Shares,
+        RemoteCommand::Share { pane } => RemoteOp::Share { pane },
     };
     match context.call(Request::Remote, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -120,6 +123,17 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
             }
             Output::data(text, &json)
         }
+        Reply::TestPush { mode, pushes } => {
+            let json = serde_json::json!({ "mode": mode, "pushes": pushes });
+            let output = Output::data(push_status::test_text(*mode, pushes), &json)?;
+            Ok(if pushes.is_empty() {
+                output.nothing()
+            } else if pushes.iter().all(|push| push.outcome.worked()) {
+                output
+            } else {
+                output.failed()
+            })
+        }
         Reply::RelayToken { relay, token } => {
             let json = serde_json::json!({ "relay": relay, "token": token });
             let text = if *token {
@@ -128,6 +142,33 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
                 format!("Forgot this computer's listen token for {relay}")
             };
             Output::data(text, &json)
+        }
+        Reply::Shares { shares } => {
+            let json = serde_json::json!({ "shares": shares });
+            if shares.is_empty() {
+                return Ok(Output::data("No active shared sessions", &json)?.nothing());
+            }
+            let lines: Vec<String> = shares
+                .iter()
+                .map(|share| {
+                    let history = match share.history {
+                        sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
+                            "from now"
+                        }
+                        sheprd_remote_control::control::sharing::ShareHistory::All => "all",
+                    };
+                    let tools = if share.include_tools {
+                        "tools on"
+                    } else {
+                        "tools off"
+                    };
+                    format!(
+                        "{}  pane={}  {} · {} · {} grant(s) · {}",
+                        share.share, share.pane, history, tools, share.grants, share.relay
+                    )
+                })
+                .collect();
+            Output::data(lines.join("\n"), &json)
         }
     }
 }

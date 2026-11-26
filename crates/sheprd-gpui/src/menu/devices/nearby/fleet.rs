@@ -1,120 +1,100 @@
-//! What pairing with a nearby Sheprd does for the fleet
+//! What pairing with another computer's Sheprd does for the fleet
 //! (`docs/relay-plan.md`, Adding a nearby Sheprd from another network).
-//! Once both screens show the code, the page knows both computers' fleets:
-//! this one's from its daemon, the other's from the sealed offer. Where
-//! the pair could end up in one fleet, the person here chooses first;
-//! the `desktop-pair` child waits for that choice before it claims.
+//! Once both screens show the code, this page knows both computers'
+//! fleets: this one's from its daemon, the other's from the sealed offer
+//! or the link. Pairing brings the two into one fleet whenever one of them
+//! is in one, without a question here: the claim goes at once, and the
+//! other computer's Allow carries the line that says so, ticked by
+//! default. When neither is in a fleet, this computer founds one and
+//! invites the other; when each is in its own, the two pair only.
 
 use super::{NearbySetup, Step};
 use crate::SheprdWindow;
-use crate::fleet::{Fleet, bluetooth};
+use crate::fleet::{Error, Fleet, bluetooth};
 use gpui::{App, Context};
-use sheprd_remote_control::control::fleet::bluetooth::{ClaimFleet, Hint};
+use sheprd_remote_control::control::fleet::{
+    View,
+    bluetooth::{ClaimFleet, Hint},
+};
 
-/// What the pair may do for the fleet, as the page offers it.
+/// What the claim asks of the fleet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Offer {
-    /// Nothing to ask: no daemon view yet, or this computer holds a fleet
-    /// it is no member of (shared as a host, or removed).
-    None,
-    /// Both are in the same fleet already.
-    Same,
-    /// This computer's fleet, which the other computer, in no fleet, may
-    /// join: the person here chooses.
-    Invite(Hint),
-    /// The other computer's fleet, which this one, in no fleet, may join:
-    /// the person here chooses.
-    Join(Hint),
-    /// Neither is in a fleet: the person here may found one.
+pub(super) enum Ask {
+    /// Nothing: both are in the same fleet, this computer's daemon has
+    /// not said yet, or it holds a fleet it is no member of (shared as a
+    /// host, or removed).
+    Nothing,
+    /// Neither is in a fleet: this computer founds one and invites the
+    /// other into it.
     Found,
-    /// Each is in its own fleet: the invitation goes, and the other
-    /// computer pairs only, naming its own.
-    Other(Hint),
+    /// This computer's fleet, for the other computer to join. One in
+    /// another fleet names it and pairs only.
+    Invite(Hint),
+    /// The other computer's fleet, which this one, in none, joins.
+    Join(String),
 }
 
-impl Offer {
-    /// What the pair may do, from this computer's `view` and whether it
-    /// is a member there, and the fleet the other computer named.
-    pub(super) fn of(
-        view: Option<&sheprd_remote_control::control::fleet::View>,
-        member: bool,
-        theirs: Option<&Hint>,
-    ) -> Self {
+impl Ask {
+    /// What the claim asks, from this computer's `view` and whether it is
+    /// a member there, and the fleet the other computer named.
+    pub(super) fn of(view: Option<&View>, member: bool, theirs: Option<&Hint>) -> Self {
         match (view, member, theirs) {
             (Some(view), true, Some(theirs)) if theirs.fleet.eq_ignore_ascii_case(&view.fleet) => {
-                Self::Same
+                Self::Nothing
             }
-            (Some(view), true, Some(_)) => Self::Other(bluetooth::hint(view)),
-            (Some(view), true, None) => Self::Invite(bluetooth::hint(view)),
-            (Some(_), false, _) => Self::None,
-            (None, _, Some(theirs)) => Self::Join(theirs.clone()),
+            (Some(view), true, _) => Self::Invite(bluetooth::hint(view)),
+            (Some(_), false, _) => Self::Nothing,
+            (None, _, Some(theirs)) => Self::Join(theirs.fleet.clone()),
             (None, _, None) => Self::Found,
         }
     }
-
-    /// Whether the person here chooses before the claim goes.
-    pub(super) fn asks(&self) -> bool {
-        matches!(self, Self::Invite(_) | Self::Join(_) | Self::Found)
-    }
 }
 
-/// What this computer offers with `theirs`, as the daemon last said.
-pub(super) fn offer(cx: &App, theirs: Option<&Hint>) -> Offer {
+/// What this computer's claim asks with `theirs`, as the daemon last said.
+pub(super) fn ask(cx: &App, theirs: Option<&Hint>) -> Ask {
     if !Fleet::read(cx) {
-        return Offer::None;
+        return Ask::Nothing;
     }
-    Offer::of(Fleet::view(cx), Fleet::member_of(cx).is_some(), theirs)
+    Ask::of(Fleet::view(cx), Fleet::member_of(cx).is_some(), theirs)
 }
 
 impl SheprdWindow {
-    /// Sends the claim at once when there is nothing to choose.
-    pub(super) fn nearby_claim_unasked(&mut self) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
+    /// Hands the child its claim, with what it asks of the fleet. A join
+    /// waits for this computer's daemon to sign its bundle, bound to the
+    /// pairing whose token hashes to `pairing`, and a new fleet for the
+    /// daemon to found it.
+    pub(super) fn nearby_claim(
+        &mut self,
+        theirs: Option<&Hint>,
+        pairing: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mut asked = ask(cx, theirs);
+        let Some(attempt) = self.menu.nearby_setup.as_ref().map(|setup| setup.attempt) else {
             return;
         };
-        let Step::Code { offer, .. } = &setup.step else {
-            return;
-        };
-        let fleet = match offer {
-            Offer::Other(ours) => Some(ClaimFleet::Invite(ours.clone())),
-            Offer::None | Offer::Same => None,
-            Offer::Invite(_) | Offer::Join(_) | Offer::Found => return,
-        };
-        claim(setup, fleet);
-    }
-
-    /// The person's choice: `join` takes the page's offer, otherwise the
-    /// two pair only.
-    pub(super) fn choose_nearby_fleet(&mut self, join: bool, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
-            return;
-        };
-        let Step::Code {
-            offer,
-            pairing,
-            decided,
-            ..
-        } = &mut setup.step
-        else {
-            return;
-        };
-        if *decided {
-            return;
+        // One fleet change at a time: a join or invitation from Settings,
+        // or another window's pairing, could otherwise leave a fleet
+        // listing this computer while it joins another.
+        if asked != Ask::Nothing && !Fleet::hold_for_pairing(cx, attempt) {
+            Fleet::pairing_done(cx, Some(Error::Busy.to_string()));
+            asked = Ask::Nothing;
         }
-        *decided = true;
-        let attempt = setup.attempt;
-        let (offer, pairing) = (offer.clone(), pairing.clone());
-        match (join, offer) {
-            (true, Offer::Invite(ours)) => claim(setup, Some(ClaimFleet::Invite(ours))),
-            (true, Offer::Join(theirs)) => {
+        let Some(setup) = &self.menu.nearby_setup else {
+            return;
+        };
+        match asked {
+            Ask::Nothing => claim(setup, None),
+            Ask::Invite(ours) => claim(setup, Some(ClaimFleet::Invite(ours))),
+            Ask::Join(fleet) => {
                 let this = cx.entity().downgrade();
-                bluetooth::joining(cx, theirs.fleet, pairing, move |joining, cx| {
+                bluetooth::joining(cx, fleet, pairing, move |joining, cx| {
                     let _ = this.update(cx, |view, cx| {
                         view.nearby_claim_with(attempt, joining.map(ClaimFleet::Join), cx);
                     });
                 });
             }
-            (true, Offer::Found) => {
+            Ask::Found => {
                 let this = cx.entity().downgrade();
                 bluetooth::found(cx, move |founded, cx| {
                     let _ = this.update(cx, |view, cx| {
@@ -122,46 +102,46 @@ impl SheprdWindow {
                     });
                 });
             }
-            _ => claim(setup, None),
         }
-        cx.notify();
     }
 
-    /// Sends the claim the daemon prepared for `attempt`, or stops with why
-    /// it could not.
-    fn nearby_claim_with(
+    /// Sends the claim with what the daemon prepared for `attempt`: a
+    /// bundle it signed, or the fleet it founded. One it could not
+    /// prepare, such as on a computer that listens on no relay, pairs
+    /// only, and Settings > Fleet says why.
+    pub(super) fn nearby_claim_with(
         &mut self,
         attempt: u64,
-        fleet: Result<ClaimFleet, crate::fleet::Error>,
+        fleet: Result<ClaimFleet, Error>,
         cx: &mut Context<Self>,
     ) {
-        let Some(setup) = &mut self.menu.nearby_setup else {
-            return;
-        };
         // Cancelled, failed, or another computer picked meanwhile: the
-        // child that waited for this is gone.
-        if setup.attempt != attempt || !matches!(setup.step, Step::Code { .. }) {
+        // child that waited for this is gone, and so is its hold.
+        let current = self.menu.nearby_setup.as_ref().is_some_and(|setup| {
+            setup.attempt == attempt && matches!(setup.step, Step::Code { .. })
+        });
+        if !current {
+            Fleet::release_pairing(cx, attempt);
             return;
         }
-        match fleet {
-            Ok(fleet) => claim(setup, Some(fleet)),
+        let fleet = match fleet {
+            Ok(fleet) => Some(fleet),
             Err(error) => {
-                setup.error = Some(crate::i18n::fl!(
-                    "devices-nearby-failed",
-                    error = error.to_string()
-                ));
-                self.stop_nearby_pairing(cx);
+                tracing::debug!(%error, "Pairing without bringing the fleet along");
+                Fleet::pairing_done(cx, Some(error.to_string()));
+                Fleet::release_pairing(cx, attempt);
+                None
             }
+        };
+        if let Some(setup) = &self.menu.nearby_setup {
+            claim(setup, fleet);
         }
         cx.notify();
     }
 }
 
 /// Hands the child its claim.
-fn claim(setup: &mut NearbySetup, fleet: Option<ClaimFleet>) {
-    if let Step::Code { decided, .. } = &mut setup.step {
-        *decided = true;
-    }
+fn claim(setup: &NearbySetup, fleet: Option<ClaimFleet>) {
     if let Some(pairing) = &setup.pairing {
         pairing.claim(fleet);
     }

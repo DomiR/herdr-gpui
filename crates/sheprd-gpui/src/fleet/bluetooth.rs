@@ -1,9 +1,10 @@
 //! The fleet around a Bluetooth pairing (`docs/relay-plan.md`, Adding a
 //! nearby Sheprd from another network): what Add Device > Nearby Sheprd
-//! asks this computer's daemon before the claim, and what it does once
-//! the other computer is paired and saved. The `desktop-pair` child
-//! checked everything the other computer answered; the daemon signs only
-//! what a person here chose on that page.
+//! asks this computer's daemon before the claim, so pairing brings the
+//! two into one fleet whenever one of them is in one, and what it does
+//! once the other computer is paired and saved. The `desktop-pair` child
+//! checked everything the other computer answered; the other computer's
+//! Allow is the person's approval.
 
 use super::{Error, Fleet, flows, remote};
 use crate::remote::Supervisor;
@@ -39,39 +40,39 @@ pub(crate) fn hint(view: &View) -> Hint {
 }
 
 /// This computer's bundle for `fleet`, signed by its daemon and bound to
-/// the pairing whose token hashes to `pairing`: the person here chose to
-/// join the other computer's fleet.
+/// the pairing whose token hashes to `pairing`, for a claim that joins the
+/// other computer's fleet. `done` always runs later, never inside the
+/// caller's update.
 pub(crate) fn joining(
     cx: &mut App,
     fleet: String,
     pairing: String,
     done: impl FnOnce(Result<Joining, Error>, &mut App) + 'static,
 ) {
-    let Some(client) = Supervisor::client(cx) else {
-        done(Err(Error::NoDaemon), cx);
-        return;
-    };
+    let client = Supervisor::client(cx);
     cx.spawn(async move |cx| {
-        let answer = flows::daemon(&client, Ask::Joining { fleet, pairing }).await;
-        let joining = match answer {
-            Ok(Answer::Joining(joining)) => Ok(joining),
-            Ok(_) => Err(Error::Unexpected),
-            Err(error) => Err(error),
+        let joining = match client {
+            None => Err(Error::NoDaemon),
+            Some(client) => match flows::daemon(&client, Ask::Joining { fleet, pairing }).await {
+                Ok(Answer::Joining(joining)) => Ok(joining),
+                Ok(_) => Err(Error::Unexpected),
+                Err(error) => Err(error),
+            },
         };
         cx.update(|cx| done(joining, cx));
     })
     .detach();
 }
 
-/// Founds a fleet with this computer as its only member, as the person
-/// here chose, and answers it as a claim's invitation names it.
+/// Founds a fleet with this computer as its only member, for a pairing
+/// where neither computer is in one, and answers it as a claim's
+/// invitation names it. `done` always runs later, never inside the
+/// caller's update.
 pub(crate) fn found(cx: &mut App, done: impl FnOnce(Result<Hint, Error>, &mut App) + 'static) {
-    let Some(client) = Supervisor::client(cx) else {
-        done(Err(Error::NoDaemon), cx);
-        return;
-    };
+    let client = Supervisor::client(cx);
     cx.spawn(async move |cx| {
         let founded = async {
+            let client = client.ok_or(Error::NoDaemon)?;
             flows::daemon(&client, Ask::Found).await?;
             match flows::daemon(&client, Ask::Status).await? {
                 Answer::Status { view: Some(view) } => Ok(hint(&view)),
@@ -90,10 +91,12 @@ pub(crate) fn found(cx: &mut App, done: impl FnOnce(Result<Hint, Error>, &mut Ap
 /// Finishes what the pairing left for the fleet, over the SSH it opened to
 /// `target`: admits the other computer's bundle and hands it the log, or
 /// takes the log from the other computer that admitted this one. A
-/// failure shows in Settings > Fleet; the two stay paired either way.
-pub(crate) fn paired(cx: &mut App, target: String, fleet: ApprovedFleet) {
+/// failure shows in Settings > Fleet; the two stay paired either way. Ends
+/// the fleet hold of the pairing `attempt` when done.
+pub(crate) fn paired(cx: &mut App, target: String, fleet: ApprovedFleet, attempt: u64) {
     let Some(client) = Supervisor::client(cx) else {
         Fleet::pairing_done(cx, Some(Error::NoDaemon.to_string()));
+        Fleet::release_pairing(cx, attempt);
         return;
     };
     let ours = Fleet::member_of(cx);
@@ -117,6 +120,7 @@ pub(crate) fn paired(cx: &mut App, target: String, fleet: ApprovedFleet) {
         }
         cx.update(|cx| {
             Fleet::pairing_done(cx, outcome.err().map(|error| error.to_string()));
+            Fleet::release_pairing(cx, attempt);
             Fleet::refresh(cx);
         });
     })

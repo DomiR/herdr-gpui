@@ -12,6 +12,13 @@ without Herdr 1 (below).
 
 ## Herdr 1 sessions
 
+With the optional `tmux` feature, the service also discovers managed local
+tmux chats and serves their private ACP endpoints to paired phone and web
+clients. Choosing tmux in the host's desktop settings sends new chats there.
+When the service starts after a host reboot, it resumes up to 64 chats with a saved
+provider session even while the desktop is closed. Install a tmux-enabled
+`sheprd-acp` alongside the service. Raw terminal control still requires Herdr.
+
 The daemon follows the Herdr 1 session at `--herdr-socket` (discovered when
 absent) and every other running session of this user's installation
 (`herdr --session NAME`, under `sessions/` in Herdr's configuration
@@ -94,8 +101,10 @@ Without a valid `herdr-app` document, Herdr 2 tabs in Sheprd's kept tabs keep
 their workspace and split membership. The file is read beside the explicit
 remote `--state-dir`
 (for example, `gpui/browser-tabs.json` beside `gpui/remote`), using the
-desktop state context instead of the service environment. Only tabs for the
-selected local Herdr 1 endpoint are used. The workspaces Sheprd keeps for
+desktop state context instead of the service environment. The daemon reads Herdr 1 tabs for its primary
+socket and the named local sessions it follows. A named session keeps its
+own workspace IDs and saved tab scope when the phone renames or splits a tab.
+This keeps a phone-created chat under its project after desktop adoption. The workspaces Sheprd keeps for
 Herdr 2 terminals in the same file come first, in the user's order, with
 their names and folders, even before they hold a tab. A tab or chat a phone
 starts in a workspace is labelled with it (`sheprd.workspace`): the daemon
@@ -548,6 +557,13 @@ older daemon may answer `own_key`, which the app shows as unknown. The
 environment picks one of the two relays compiled in, `push.sheprd.org` and
 `push-sandbox.sheprd.org`; no device can name another host.
 
+A phone requests a single Live Activity for overlapping work on this host
+with `POST /api/apns?single=true`. Omitting the query selects separate
+activities. The authenticated device's registration keeps the preference.
+Entering Private ends the phone’s existing cards. Its next registrations carry
+a new `epoch` UUID so the host can restart ongoing work on a fresh card.
+Older hosts ignore the query, and older phones keep receiving per-pane cards.
+
 A registration that leaves out `push_to_start` or `alert` keeps the one
 stored; an explicit `null` clears it (`apns::Update`). The app sends
 `{"push_to_start": null, "alert": null, "activities": []}` when its push
@@ -615,6 +631,15 @@ mode is, starts it empty, and it names no token, handle, or device. Sheprd
 shows it in Settings > Remote control beside the push relay switch, and
 `sheprd remote push-status` prints it.
 
+The control socket's `test_push` request (`server::control::test_push`)
+sends each phone registered for alerts one sealed test alert, as
+`POST /api/apns/test` does for the phone that asks, all at once on the
+daemon's runtime, and answers within `control::ASK_WAIT` with the mode and
+each phone's name and outcome; one the push relay has not answered by then
+counts as `unreachable`. With the push relay off it sends nothing. Sheprd's
+Settings > Remote control > Send Test Push and `sheprd remote test-push`
+ask it.
+
 ## Empty chats
 
 An empty chat opens at its header with the agent's icon and a prompt to start.
@@ -634,3 +659,16 @@ Node is needed only for these optional checks, not for building the daemon.
 ## Errors
 
 The crate exports `Error` and `Result<T>`.
+
+## Shared sessions (in development)
+
+The `sharing` module, behind `server`, implements persistent read-only grants,
+expiry/revocation, an allowlist transcript projection, a bounded blocking worker,
+and a dedicated encrypted relay gateway with a native reference peer. Draft
+HTTPS invitations carry anonymous view credentials in the URL fragment and
+require an independently trusted relay endpoint to decode. Daemon startup,
+owner controls and the browser viewer are still pending. Its owner methods must only run
+on the daemon worker after local confirmation; guests get the separate bounded
+read schema in `sheprd-chat-protocol::sharing`. See
+[implementation progress](../../docs/session-sharing/implementation.md) for the
+security boundary, conservative restart behavior, limits and remaining gates.

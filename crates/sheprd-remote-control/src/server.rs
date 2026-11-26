@@ -7,7 +7,7 @@ mod bonjour;
 mod control;
 pub(crate) use control::version;
 mod listener;
-mod live;
+pub(crate) mod live;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
@@ -157,6 +157,13 @@ pub async fn run(options: Options) -> Result<()> {
     // A second daemon on this state directory stops here, before it
     // changes anything the running one keeps.
     let keys = auth.ssh_access().ok().map(|access| &access.keys);
+    let sharing = match crate::sharing::service::Service::open(&options.state_dir.join("sharing")) {
+        Ok(service) => Some(Arc::new(service)),
+        Err(error) => {
+            tracing::warn!(%error, "Could not open the session sharing store");
+            None
+        }
+    };
     let fleet =
         crate::fleet::Fleet::for_daemon(&options.state_dir, web::now_ms(), keys)?.map(Arc::new);
     let state = Arc::new(State {
@@ -167,6 +174,8 @@ pub async fn run(options: Options) -> Result<()> {
         changes: Default::default(),
         computer: options::computer_name(),
         connected: Mutex::new(HashMap::new()),
+        drivers: Default::default(),
+        labels: web::labels::Labels::load(&options.state_dir),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
@@ -181,16 +190,18 @@ pub async fn run(options: Options) -> Result<()> {
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),
-        opened: web::attention::Opened::default(),
+        opened: web::attention::Opened::load(crate::app::read::file(&options.state_dir)),
         port: options.port,
         previews: Default::default(),
         privacy: options.privacy,
         pull_requests,
         push,
+        launches: Default::default(),
         pushes: Default::default(),
         relay,
         reports: Mutex::new(web::report_limit()),
         seen: Mutex::new(seen),
+        sharing,
         shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
@@ -221,6 +232,7 @@ pub async fn run(options: Options) -> Result<()> {
         tokio::spawn(crate::fleet::removals::flood(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
+    tokio::spawn(web::attention::keep(state.clone()));
     tokio::spawn(crate::native::github::checkouts::follow(state.clone()));
     tokio::spawn(crate::native::previews::follow(state.clone()));
     tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
@@ -267,6 +279,9 @@ pub async fn run(options: Options) -> Result<()> {
         })
         .into_future();
     until_stopped(serve, stopped, SHUTDOWN_GRACE).await?;
+    if let Some(sharing) = &state.sharing {
+        sharing.shutdown_routes();
+    }
     crate::control::release(&options.state_dir);
     Ok(())
 }

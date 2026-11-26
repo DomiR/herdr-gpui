@@ -12,9 +12,11 @@ mod fleet;
 mod help;
 mod hosts;
 mod link;
+mod labels;
 mod local;
 mod mods;
 mod open;
+mod phone;
 mod remote;
 mod retry;
 mod settings;
@@ -220,6 +222,13 @@ pub(super) fn env_id(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|id| !id.is_empty())
 }
 
+fn caller_terminal(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let terminal = var("HC_TERMINAL_ID").filter(|id| !id.is_empty());
+    #[cfg(feature = "tmux")]
+    let terminal = terminal.or_else(|| sheprd_tmux::Tmux::caller_in(var).map(|id| id.to_string()));
+    terminal
+}
+
 fn caller(workspace: Option<String>) -> crate::Result<Caller> {
     Ok(caller_from(workspace, env_id, caller_daemon()?))
 }
@@ -234,7 +243,7 @@ pub(super) fn caller_from(
     var: impl Fn(&str) -> Option<String>,
     daemon_socket: Option<String>,
 ) -> Caller {
-    let terminal_id = var("HC_TERMINAL_ID");
+    let terminal_id = caller_terminal(&var);
     Caller {
         pane_id: terminal_id
             .is_none()
@@ -582,6 +591,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Review => tabs::review(context),
         ControlCommand::Chat(command) => chat::chat(command, context),
         ControlCommand::Px0 => tabs::px0(context),
+        ControlCommand::Labels(command) => labels::run(command),
         ControlCommand::Notes(command) => work::notes(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]
@@ -608,6 +618,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Automation(command) => hosts::automation(command, context),
         ControlCommand::Remote(command) => remote::remote(command, context),
         ControlCommand::Fleet(command) => fleet::fleet(command, context),
+        ControlCommand::Phone(command) => phone::phone(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
         ControlCommand::Doc(command) => doc::run(command, &context),
         ControlCommand::Search {

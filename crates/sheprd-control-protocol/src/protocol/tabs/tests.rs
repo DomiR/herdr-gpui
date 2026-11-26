@@ -3,6 +3,8 @@ use super::*;
 use crate::protocol::{Call, Caller, Request, Response};
 mod eval;
 mod machine_agent;
+mod machine_capabilities;
+mod machine_capacity;
 
 fn round_trip(op: TabOp) {
     let request = Request::Tab(Call {

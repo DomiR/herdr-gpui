@@ -121,6 +121,10 @@ impl SheprdWindow {
             self.remote_pairing_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::ShareSession) {
+            self.share_session_key(event, window, cx);
+            return;
+        }
         if self.menu.page == Some(Page::DeviceTheme) {
             self.device_theme_key(event, window, cx);
             return;
@@ -396,6 +400,9 @@ impl SheprdWindow {
             }
             "enter" if self.menu.page == Some(Page::RemoteUpdate) => {
                 self.remote_update_enter(window, cx);
+            }
+            "enter" if self.menu.page == Some(Page::BorrowMachine) => {
+                self.answer_borrow(crate::machine::borrow::Answer::Once, window, cx);
             }
             #[cfg(feature = "cloud")]
             "enter" if self.menu.page == Some(Page::CreateCloud) => {
