@@ -1,6 +1,4 @@
 use super::*;
-
-mod focus;
 mod eval;
 mod zoom;
 

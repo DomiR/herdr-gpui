@@ -139,13 +139,13 @@ Sheprd** entry, which both Windows installers add, runs this command through
 | `tab [list]` | Pages, code, reviews, and Devices tabs with IDs |
 | `tab focus\|close ID` | |
 | `link workspace\|tab\|agent [--pane ID]` | Print a Markdown focus link for the caller's Herdr workspace, tab, or named agent pane |
-| `browser open\|reload\|feedback` | See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs). `open` adds the tab in the background; `--focus` switches the window to it (`--no-focus`, the default, is accepted) |
+| `browser open\|reload\|feedback` | See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs) |
 | `browser list` | Page tabs only |
 | `browser navigate ID URL` | Load another address in a page tab |
 | `browser back\|forward ID` | |
 | `browser zoom ID +\|-\|reset\|PERCENT` | Zoom a page or document tab a step, back to 100%, or to 50-300%; the tab keeps it |
-| `browser text ID [--focus]` | The page's visible text. A page no window has loaded is loaded out of sight; `--focus` shows the tab first |
-| `browser screenshot ID PATH [--focus]` | A PNG of the visible page, at most 2000 px a side (macOS). Without `--focus`, a page that is not on screen exits 5; `--focus` shows its tab first |
+| `browser text ID` | The page's visible text |
+| `browser screenshot ID PATH` | A PNG of the visible page, at most 2000 px a side (macOS) |
 | `browser eval ID [--wait SECONDS] SCRIPT\|-` | Run JavaScript in the page and print its value (a string as is, anything else as JSON). `SCRIPT` is an expression or the statements of an async function that `return` a value; a returned promise is awaited up to `--wait` (default 15, at most 600 seconds); `-` reads it from standard input (at most 128 KiB). A script that throws exits 1 with the exception (macOS) |
 | `browser logs ID [--clear]` | What the page wrote to its console since it loaded, plus uncaught errors and unhandled rejections, newest 500 kept; `--clear` empties it after reading. Exits 4 when empty (macOS) |
 | `browser clear-data ID` | Forget what WebKit keeps for the page's site (HTTP cache, cookies, storage, service workers) on every port of its host; reload afterwards (macOS) |

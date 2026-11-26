@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::protocol::{Call, Caller, Request, Response};
-
-mod focus;
 mod eval;
 mod machine_agent;
 
@@ -27,14 +25,10 @@ fn tab_operations_round_trip() {
         },
         TabOp::Back { id: 3 },
         TabOp::Forward { id: 3 },
-        TabOp::Text {
-            id: 3,
-            focus: false,
-        },
+        TabOp::Text { id: 3 },
         TabOp::Screenshot {
             id: 3,
             path: "/tmp/a.png".into(),
-            focus: false,
         },
         TabOp::Zoom {
             id: 3,
@@ -124,18 +118,11 @@ fn page_and_arrival_operations_extend_the_answer_timeout() {
         })
         .wait_seconds()
     };
-    assert_eq!(
-        wait(TabOp::Text {
-            id: 1,
-            focus: false
-        }),
-        PAGE_WAIT_SECONDS
-    );
+    assert_eq!(wait(TabOp::Text { id: 1 }), PAGE_WAIT_SECONDS);
     assert_eq!(
         wait(TabOp::Screenshot {
             id: 1,
-            path: "/a.png".into(),
-            focus: true
+            path: "/a.png".into()
         }),
         PAGE_WAIT_SECONDS
     );

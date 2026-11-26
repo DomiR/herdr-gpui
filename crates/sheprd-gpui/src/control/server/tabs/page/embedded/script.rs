@@ -1,9 +1,8 @@
 //! `browser eval`, `browser logs`, and `browser clear-data`: an agent's
 //! own script in a page, the console the page kept, and forgetting what
 //! WebKit stores for its site. Each asks the page once, when a window has
-//! made it (out of sight, never taking the user's view), and answers when
-//! WebKit does. A script is never run twice.
-use super::{MAX_TEXT_JSON, holder, page_tab, prepare};
+//! made it, and answers when WebKit does. A script is never run twice.
+use super::{MAX_TEXT_JSON, holder, page_tab};
 use crate::{
     browser::{
         TabId,
@@ -14,7 +13,7 @@ use crate::{
             Caller, ErrorCode, MAX_WAIT_SECONDS, Response,
             tabs::{ConsoleEntry, MAX_EVAL_SCRIPT_BYTES, PAGE_WAIT_SECONDS, Reply},
         },
-        server::{Watches, socket},
+        server::{Watches, socket, tabs::reveal},
     },
     window::main_window::MainWindow,
 };
@@ -45,9 +44,9 @@ fn ask_once<T: 'static>(
         Ok(tab) => tab,
         Err(response) => return incoming.respond(response),
     };
-    // The page is made out of sight when no window has it: the user's view
-    // and keyboard stay where they are.
-    if let Err(response) = prepare(&caller, &tab, false, cx) {
+    if holder(&caller, tab.id, cx).is_none()
+        && let Err(response) = reveal(&caller, &tab, cx)
+    {
         return incoming.respond(response);
     }
     let tab_id = tab.id;

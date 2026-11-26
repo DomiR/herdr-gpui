@@ -2,7 +2,6 @@ use super::*;
 use control::BrowserCommand;
 
 mod automation;
-mod browser_focus;
 mod browser_eval;
 mod browser_zoom;
 mod chat;
@@ -83,7 +82,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "localhost:3000".into(),
             workspace: None,
-            focus: false,
+            focus: true,
             placement: None,
         })
     );
@@ -92,7 +91,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "demo.html".into(),
             workspace: None,
-            focus: false,
+            focus: true,
             placement: Some(control::Placement::Beside),
         })
     );
@@ -101,7 +100,7 @@ fn browser_commands_never_start_the_gui() {
         browser(BrowserCommand::Open {
             target: "demo.html".into(),
             workspace: None,
-            focus: false,
+            focus: true,
             placement: Some(control::Placement::Tab),
         })
     );
