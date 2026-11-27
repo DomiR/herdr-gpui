@@ -99,6 +99,7 @@ impl Filter {
             Self::All => fl!("palette-placeholder"),
             Self::Navigation => fl!("palette-placeholder-navigation"),
             Self::Commands => fl!("palette-placeholder-commands"),
+            Self::Document => fl!("palette-placeholder-document"),
             Self::Projects => fl!("palette-placeholder-projects"),
             Self::Notes => fl!("palette-placeholder-notes"),
         }
