@@ -28,6 +28,7 @@ mod discovery;
 mod doc_agent;
 mod document_stamps;
 mod documents;
+mod edge_light;
 mod edit;
 mod favorite_themes;
 mod features;

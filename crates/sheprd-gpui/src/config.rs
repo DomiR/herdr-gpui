@@ -28,6 +28,7 @@ mod devices;
 mod diagnostic;
 mod doc_agent;
 mod documents;
+mod edge_light;
 mod edit;
 mod error;
 pub(crate) mod favorite_themes;
@@ -89,6 +90,7 @@ use devices::MAX_DEVICES;
 pub(crate) use devices::{DeviceSettings, KeybindingSource};
 pub use doc_agent::DocAgentConfig;
 pub use documents::{DocumentTheme, DocumentsConfig};
+pub use edge_light::EdgeLight;
 pub(crate) use edit::{Layer, parse_value};
 pub(crate) use error::{Error, ThemeParseError};
 pub use features::{Feature, Features};
@@ -218,8 +220,9 @@ pub struct Config {
     pub doc_agent: DocAgentConfig,
     /// The appearance preset for Markdown document tabs.
     pub documents: DocumentsConfig,
+    pub edge_light: EdgeLight,
     /// A bar on the leading edge of each working, blocked, or done row,
-    /// whichever status icons are drawn.
+/// whichever status icons are drawn.
     pub edge_rail: bool,
     /// How the editor starts; the pane's `$VISUAL` or `$EDITOR` when unset.
     pub(crate) editor_command: Option<crate::editor::EditorCommand>,
@@ -464,6 +467,7 @@ impl Default for Config {
             devices: BTreeMap::new(),
             doc_agent: DocAgentConfig::default(),
             documents: DocumentsConfig::default(),
+            edge_light: EdgeLight::default(),
             edge_rail: false,
             editor_command: None,
             favorite_themes: Vec::new(),
@@ -568,6 +572,7 @@ struct Settings {
     devices: BTreeMap<String, DeviceSettings>,
     doc_agent: DocAgentConfig,
     documents: DocumentsConfig,
+    edge_light: EdgeLight,
     edge_rail: Option<bool>,
     editor_command: Option<crate::editor::EditorCommand>,
     favorite_themes: Vec<String>,
@@ -960,6 +965,7 @@ impl Config {
         config.ssh = settings.ssh;
         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
         config.status_icons = status_icons;
+        config.edge_light = settings.edge_light;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;
